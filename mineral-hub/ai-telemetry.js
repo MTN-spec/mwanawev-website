@@ -12,6 +12,15 @@
     async function loadTelemetryData() {
         if (telemetryData) return telemetryData;
         try {
+            const apiRes = await fetch("/api/ai/telemetry");
+            if (apiRes.ok) {
+                telemetryData = await apiRes.json();
+                return telemetryData;
+            }
+        } catch (e) {
+            // Live DB telemetry unavailable, check snapshot
+        }
+        try {
             const res = await fetch("data/ai_telemetry.json");
             if (res.ok) {
                 telemetryData = await res.json();
