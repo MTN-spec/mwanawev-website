@@ -1,0 +1,399 @@
+/**
+ * ============================================================================
+ * MTN-SPEC UNIFIED SOVEREIGN IDENTITY, RBAC & FLAGSHIP SSO GATE (2026)
+ * Protects all flagship platforms (Mineral Hub, AgriShield, PayWega, Change It)
+ * while keeping the main corporate website (mtnspec.co.zw) publicly accessible.
+ * ============================================================================
+ */
+(function () {
+    const TOKEN_KEY = "mtnspec_sso_token";
+    const USER_KEY = "mtnspec_sso_user";
+
+    function detectFlagship() {
+        const scriptTag = document.querySelector("script[data-flagship]");
+        if (scriptTag) return scriptTag.getAttribute("data-flagship");
+        const p = window.location.pathname.toLowerCase();
+        if (p.includes("mineral-hub")) return "mineral-hub";
+        if (p.includes("agrishield")) return "agrishield";
+        if (p.includes("paywega")) return "paywega";
+        if (p.includes("app.html") || p.includes("changeit")) return "changeit";
+        return "mtnspec-flagship";
+    }
+
+    function getApiBase() {
+        if (window.NMIH_API && typeof window.NMIH_API.getBase === "function") {
+            return window.NMIH_API.getBase();
+        }
+        const override = localStorage.getItem("nmih_api_base");
+        if (override && override.trim()) return override.trim().replace(/\/+$/, "");
+        const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+        return isLocal ? "http://127.0.0.1:8000" : "https://api.mtnspec.co.zw";
+    }
+
+    const FLAGSHIP_LABELS = {
+        "mineral-hub": "The National Mineral Intelligence Hub",
+        "agrishield": "Agri-Shield Sovereign Agritech GDSS",
+        "paywega": "PayWega Enterprise Settlement",
+        "changeit": "Change It Cashless Transit"
+    };
+
+    const FLAGSHIP = detectFlagship();
+
+    function getSession() {
+        try {
+            const token = localStorage.getItem(TOKEN_KEY);
+            const user = JSON.parse(localStorage.getItem(USER_KEY) || "null");
+            if (token && user && user.email) return { token, user };
+        } catch (e) {}
+        return null;
+    }
+
+    function saveSession(token, user) {
+        localStorage.setItem(TOKEN_KEY, token);
+        localStorage.setItem(USER_KEY, JSON.stringify(user));
+    }
+
+    function clearSession() {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(USER_KEY);
+        window.location.reload();
+    }
+
+    function injectAuthStyles() {
+        if (document.getElementById("mtnspec-sso-styles")) return;
+        const style = document.createElement("style");
+        style.id = "mtnspec-sso-styles";
+        style.textContent = `
+            #mtnspec-auth-gate {
+                position: fixed; inset: 0; z-index: 99999;
+                background: radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.14), transparent 50%),
+                            radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.12), transparent 50%),
+                            rgba(5, 10, 18, 0.92);
+                backdrop-filter: blur(22px);
+                display: flex; align-items: center; justify-content: center;
+                padding: 20px; font-family: 'Inter', 'Outfit', system-ui, sans-serif; color: #f8fafc;
+            }
+            #mtnspec-auth-gate.hidden { display: none !important; }
+            .ms-auth-card {
+                width: 100%; max-width: 440px;
+                background: rgba(13, 20, 33, 0.94);
+                border: 1px solid rgba(16, 185, 129, 0.32);
+                border-radius: 20px;
+                padding: 28px;
+                box-shadow: 0 30px 80px rgba(0, 0, 0, 0.78), 0 0 40px rgba(16, 185, 129, 0.12);
+            }
+            .ms-auth-badge {
+                display: inline-flex; align-items: center; gap: 6px;
+                font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+                padding: 4px 10px; border-radius: 999px;
+                background: rgba(16, 185, 129, 0.12); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3);
+                margin-bottom: 12px;
+            }
+            .ms-auth-title { font-size: 21px; font-weight: 800; color: #ffffff; margin: 0 0 4px; }
+            .ms-auth-sub { font-size: 12.5px; color: #94a3b8; margin: 0 0 18px; }
+            .ms-auth-tabs {
+                display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+                background: rgba(15, 23, 42, 0.9); padding: 4px; border-radius: 10px;
+                border: 1px solid rgba(148, 163, 184, 0.16); margin-bottom: 18px;
+            }
+            .ms-auth-tab {
+                padding: 8px; border: none; border-radius: 7px; cursor: pointer;
+                font-size: 12.5px; font-weight: 600; color: #94a3b8; background: transparent;
+                transition: all 0.18s;
+            }
+            .ms-auth-tab.active { background: #10b981; color: #022c22; font-weight: 700; }
+            .ms-field { margin-bottom: 12px; }
+            .ms-field label { display: block; font-size: 11px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
+            .ms-field input {
+                width: 100%; box-sizing: border-box;
+                padding: 10px 12px; border-radius: 9px;
+                background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.25);
+                color: #f8fafc; font-size: 13px; outline: none;
+            }
+            .ms-field input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15); }
+            .ms-submit-btn {
+                width: 100%; padding: 11px; border: none; border-radius: 10px;
+                background: linear-gradient(135deg, #10b981, #059669);
+                color: #022c22; font-weight: 800; font-size: 13.5px; cursor: pointer;
+                margin-top: 6px; transition: transform 0.15s;
+            }
+            .ms-submit-btn:hover { transform: translateY(-1px); }
+            .ms-error {
+                font-size: 12px; color: #fca5a5; background: rgba(239, 68, 68, 0.12);
+                border: 1px solid rgba(239, 68, 68, 0.35); padding: 8px 10px; border-radius: 8px;
+                margin-bottom: 12px; display: none;
+            }
+            .ms-auth-footer {
+                margin-top: 16px; display: flex; justify-content: space-between; align-items: center;
+                font-size: 11.5px; color: #64748b;
+            }
+            .ms-auth-footer a { color: #38bdf8; text-decoration: none; font-weight: 600; }
+            #mtnspec-identity-pill {
+                position: fixed; bottom: 24px; left: 24px; z-index: 9990;
+                display: flex; align-items: center; gap: 10px;
+                padding: 8px 12px; border-radius: 999px;
+                background: rgba(11, 18, 28, 0.92); backdrop-filter: blur(14px);
+                border: 1px solid rgba(16, 185, 129, 0.35); color: #f8fafc;
+                font-family: 'Inter', system-ui, sans-serif; font-size: 12px;
+                box-shadow: 0 10px 28px rgba(0,0,0,0.5);
+            }
+            .ms-id-avatar {
+                width: 28px; height: 28px; border-radius: 50%;
+                background: linear-gradient(135deg, #10b981, #0284c7);
+                display: flex; align-items: center; justify-content: center;
+                font-weight: 800; font-size: 11px; color: #fff;
+            }
+            .ms-role-tag {
+                font-size: 9.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+                background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);
+            }
+            .ms-pill-btn {
+                border: none; background: rgba(148, 163, 184, 0.14); color: #e2e8f0;
+                border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer;
+            }
+            .ms-pill-btn:hover { background: rgba(16, 185, 129, 0.25); color: #fff; }
+            #mtnspec-audit-modal {
+                position: fixed; inset: 0; z-index: 100000;
+                background: rgba(5, 10, 18, 0.82); backdrop-filter: blur(10px);
+                display: flex; align-items: center; justify-content: center; padding: 20px;
+                font-family: 'Inter', system-ui, sans-serif; color: #e2e8f0;
+            }
+            #mtnspec-audit-modal.hidden { display: none !important; }
+            .ms-audit-box {
+                width: 100%; max-width: 920px; max-height: 85vh; overflow-y: auto;
+                background: #0b121c; border: 1px solid rgba(16, 185, 129, 0.35);
+                border-radius: 16px; padding: 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.8);
+            }
+            .ms-audit-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+            .ms-audit-table th, .ms-audit-table td {
+                text-align: left; padding: 8px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+            }
+            .ms-audit-table th { color: #34d399; font-size: 11px; text-transform: uppercase; }
+        `;
+        document.head.appendChild(style);
+    }
+
+    function renderAuthGate() {
+        const gate = document.createElement("div");
+        gate.id = "mtnspec-auth-gate";
+        gate.innerHTML = `
+            <div class="ms-auth-card">
+                <div class="ms-auth-badge">🔒 MTN-SPEC SOVEREIGN ACCESS CONTROL</div>
+                <h2 class="ms-auth-title">${FLAGSHIP_LABELS[FLAGSHIP] || "MTN-SPEC Flagship"}</h2>
+                <p class="ms-auth-sub">Verified identity required. Sign in once for seamless access across all MTN-SPEC flagships.</p>
+
+                <div class="ms-auth-tabs">
+                    <button type="button" class="ms-auth-tab active" data-mode="login">Sign In</button>
+                    <button type="button" class="ms-auth-tab" data-mode="register">Create Account</button>
+                </div>
+
+                <div class="ms-error" id="ms-auth-error"></div>
+
+                <form id="ms-auth-form">
+                    <div id="ms-reg-fields" style="display:none;">
+                        <div class="ms-field">
+                            <label>Full Name</label>
+                            <input type="text" id="ms-name" placeholder="e.g. Takunda Mhandu" />
+                        </div>
+                        <div class="ms-field">
+                            <label>Organization / Company / Ministry</label>
+                            <input type="text" id="ms-org" placeholder="e.g. Mimosa Mining / Zimplats / Ministry of Mines" />
+                        </div>
+                        <div class="ms-field">
+                            <label>Phone Number</label>
+                            <input type="text" id="ms-phone" placeholder="+263 77 ..." />
+                        </div>
+                    </div>
+                    <div class="ms-field">
+                        <label>Email Address</label>
+                        <input type="email" id="ms-email" required placeholder="name@company.co.zw" />
+                    </div>
+                    <div class="ms-field">
+                        <label>Password</label>
+                        <input type="password" id="ms-password" required placeholder="••••••••" />
+                    </div>
+                    <button type="submit" class="ms-submit-btn" id="ms-submit-btn">Sign In & Verify Identity</button>
+                </form>
+
+                <div class="ms-auth-footer">
+                    <a href="https://mtnspec.co.zw">&larr; Public Website</a>
+                    <span>PBKDF2-SHA256 • RBAC Audit</span>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(gate);
+
+        let mode = "login";
+        const errBox = document.getElementById("ms-auth-error");
+        const regFields = document.getElementById("ms-reg-fields");
+        const submitBtn = document.getElementById("ms-submit-btn");
+
+        gate.querySelectorAll(".ms-auth-tab").forEach(tab => {
+            tab.addEventListener("click", () => {
+                gate.querySelectorAll(".ms-auth-tab").forEach(t => t.classList.remove("active"));
+                tab.classList.add("active");
+                mode = tab.getAttribute("data-mode");
+                regFields.style.display = mode === "register" ? "block" : "none";
+                submitBtn.textContent = mode === "register" ? "Register & Enter Flagship" : "Sign In & Verify Identity";
+                errBox.style.display = "none";
+            });
+        });
+
+        document.getElementById("ms-auth-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            errBox.style.display = "none";
+            submitBtn.disabled = true;
+            submitBtn.textContent = "Verifying...";
+
+            const email = document.getElementById("ms-email").value.trim();
+            const password = document.getElementById("ms-password").value;
+            const endpoint = mode === "register" ? "/api/auth/register" : "/api/auth/login";
+            const payload = mode === "register"
+                ? {
+                    email,
+                    password,
+                    name: document.getElementById("ms-name").value.trim() || email.split("@")[0],
+                    organization: document.getElementById("ms-org").value.trim() || "Independent",
+                    phone: document.getElementById("ms-phone").value.trim() || "0000000",
+                    flagship_app: FLAGSHIP
+                }
+                : { email, password, flagship_app: FLAGSHIP };
+
+            try {
+                const res = await fetch(getApiBase() + endpoint, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(data.detail || `Authentication failed (${res.status})`);
+                }
+                saveSession(data.token, data.user);
+                gate.classList.add("hidden");
+                mountIdentityPill(data.user, data.token);
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = "block";
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.textContent = mode === "register" ? "Register & Enter Flagship" : "Sign In & Verify Identity";
+            }
+        });
+    }
+
+    function mountIdentityPill(user, token) {
+        if (document.getElementById("mtnspec-identity-pill")) return;
+        const initials = (user.name || user.email || "U")
+            .split(" ")
+            .map(s => s[0])
+            .join("")
+            .slice(0, 2)
+            .toUpperCase();
+
+        const pill = document.createElement("div");
+        pill.id = "mtnspec-identity-pill";
+        pill.innerHTML = `
+            <div class="ms-id-avatar">${initials}</div>
+            <div>
+                <div style="font-weight:700; line-height:1.2;">${user.name || user.email}</div>
+                <div style="font-size:10px; color:#94a3b8;">${user.organization || "Verified"}</div>
+            </div>
+            <span class="ms-role-tag">${user.role || "MEMBER"}</span>
+            ${user.role === "FOUNDER_ADMIN" ? `<button id="ms-audit-btn" class="ms-pill-btn" type="button">Who's Who</button>` : ""}
+            <button id="ms-logout-btn" class="ms-pill-btn" type="button">Sign Out</button>
+        `;
+        document.body.appendChild(pill);
+
+        document.getElementById("ms-logout-btn").addEventListener("click", clearSession);
+        const auditBtn = document.getElementById("ms-audit-btn");
+        if (auditBtn) {
+            auditBtn.addEventListener("click", () => openAuditModal(token));
+        }
+
+        // Sync top-bar profile name if inside Mineral Hub
+        const hubName = document.querySelector(".user-name");
+        const hubRole = document.querySelector(".user-role");
+        if (hubName && user.name) hubName.textContent = user.name;
+        if (hubRole && user.role) hubRole.textContent = `${user.role} • ${user.organization || ""}`;
+    }
+
+    async function openAuditModal(token) {
+        let modal = document.getElementById("mtnspec-audit-modal");
+        if (!modal) {
+            modal = document.createElement("div");
+            modal.id = "mtnspec-audit-modal";
+            modal.innerHTML = `
+                <div class="ms-audit-box">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                        <div>
+                            <h3 style="margin:0; font-size:17px; color:#fff;">MTN-SPEC Access Control & "Who's Who" Audit</h3>
+                            <p style="margin:3px 0 0; font-size:12px; color:#94a3b8;">Live PostgreSQL identity registry and flagship login trail</p>
+                        </div>
+                        <button id="ms-audit-close" type="button" style="background:none;border:none;color:#94a3b8;font-size:22px;cursor:pointer;">&times;</button>
+                    </div>
+                    <div id="ms-audit-content">Loading live audit logs...</div>
+                </div>
+            `;
+            document.body.appendChild(modal);
+            document.getElementById("ms-audit-close").addEventListener("click", () => modal.classList.add("hidden"));
+        }
+        modal.classList.remove("hidden");
+        const box = document.getElementById("ms-audit-content");
+        try {
+            const res = await fetch(getApiBase() + "/api/admin/audit-log", {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || "Failed to fetch audit log");
+
+            const usersRows = (data.users || []).map(u => `
+                <tr>
+                    <td><strong>${u.full_name}</strong><br><span style="color:#94a3b8;font-size:11px;">${u.email}</span></td>
+                    <td>${u.organization || "-"}</td>
+                    <td><span class="ms-role-tag">${u.role}</span></td>
+                    <td>${u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "Never"}</td>
+                </tr>
+            `).join("");
+
+            const loginRows = (data.recent_logins || []).map(s => `
+                <tr>
+                    <td>${s.full_name} (${s.email})</td>
+                    <td><span class="ms-role-tag">${s.flagship_app}</span></td>
+                    <td>${s.role}</td>
+                    <td>${s.ip_address || "-"}</td>
+                    <td>${new Date(s.login_at).toLocaleString()}</td>
+                </tr>
+            `).join("");
+
+            box.innerHTML = `
+                <h4 style="color:#34d399; margin:12px 0 4px;">Registered Users (${(data.users || []).length})</h4>
+                <table class="ms-audit-table">
+                    <thead><tr><th>User</th><th>Organization</th><th>Role</th><th>Last Login</th></tr></thead>
+                    <tbody>${usersRows || "<tr><td colspan='4'>No users recorded yet.</td></tr>"}</tbody>
+                </table>
+                <h4 style="color:#38bdf8; margin:20px 0 4px;">Recent Flagship Access Stream</h4>
+                <table class="ms-audit-table">
+                    <thead><tr><th>Identity</th><th>Flagship</th><th>Role</th><th>IP</th><th>Timestamp</th></tr></thead>
+                    <tbody>${loginRows || "<tr><td colspan='5'>No sessions recorded yet.</td></tr>"}</tbody>
+                </table>
+            `;
+        } catch (err) {
+            box.innerHTML = `<p style="color:#fca5a5;">${err.message}</p>`;
+        }
+    }
+
+    function init() {
+        injectAuthStyles();
+        const session = getSession();
+        if (session) {
+            mountIdentityPill(session.user, session.token);
+            window.MTNSPEC_USER = session.user;
+            window.MTNSPEC_TOKEN = session.token;
+        } else {
+            renderAuthGate();
+        }
+    }
+
+    window.addEventListener("DOMContentLoaded", init);
+})();
