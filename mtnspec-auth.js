@@ -48,6 +48,13 @@
     const FLAGSHIP = detectFlagship();
     const ASSET_PREFIX = FLAGSHIP === "changeit" ? "" : "../";
 
+    function resolveMediaUrl(rawUrl) {
+        if (!rawUrl) return "";
+        if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+        if (rawUrl.startsWith("/uploads/")) return getApiBase() + rawUrl;
+        return ASSET_PREFIX + rawUrl.replace(/^\/+/, "");
+    }
+
     function getSession() {
         try {
             const token = localStorage.getItem(TOKEN_KEY);
@@ -257,6 +264,29 @@
         `;
         document.body.appendChild(gate);
 
+        // Fetch live DB-configured background video/poster for this flagship
+        (async function loadDynamicBgMedia() {
+            try {
+                const res = await fetch(`${getApiBase()}/api/flagships/media?flagship=${encodeURIComponent(FLAGSHIP)}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                const item = (data.media || [])[0];
+                if (!item) return;
+                const videoEl = gate.querySelector(".ms-auth-bg-video");
+                if (!videoEl) return;
+                if (item.poster_url) videoEl.setAttribute("poster", resolveMediaUrl(item.poster_url));
+                if (item.overlay_opacity !== undefined) videoEl.style.opacity = String(item.overlay_opacity);
+                if (item.video_url) {
+                    const srcEl = videoEl.querySelector("source");
+                    const resolved = resolveMediaUrl(item.video_url);
+                    if (srcEl && srcEl.getAttribute("src") !== resolved) {
+                        srcEl.setAttribute("src", resolved);
+                        videoEl.load();
+                    }
+                }
+            } catch (e) {}
+        })();
+
         let mode = "login";
         const errBox = document.getElementById("ms-auth-error");
         const regFields = document.getElementById("ms-reg-fields");
@@ -375,11 +405,17 @@
         modal.classList.remove("hidden");
         const box = document.getElementById("ms-audit-content");
         try {
-            const res = await fetch(getApiBase() + "/api/admin/audit-log", {
-                headers: { "Authorization": `Bearer ${token}` }
-            });
+            const [res, mediaRes] = await Promise.all([
+                fetch(getApiBase() + "/api/admin/audit-log", {
+                    headers: { "Authorization": `Bearer ${token}` }
+                }),
+                fetch(getApiBase() + "/api/flagships/media").catch(() => null)
+            ]);
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || "Failed to fetch audit log");
+            const mediaJson = mediaRes && mediaRes.ok ? await mediaRes.json() : { media: [] };
+            const mediaMap = {};
+            (mediaJson.media || []).forEach(m => { mediaMap[m.flagship_app] = m; });
 
             const ROLES = ["FOUNDER_ADMIN", "EXECUTIVE_INVESTOR", "GEOLOGIST", "MINER_OPERATOR", "AGRONOMIST", "EXECUTIVE_VIEWER"];
             const usersRows = (data.users || []).map(u => `
@@ -436,6 +472,31 @@
                     <thead><tr><th>Event</th><th>Email</th><th>App</th><th>Detail</th><th>Timestamp</th></tr></thead>
                     <tbody>${secRows || "<tr><td colspan='5'>No security events recorded yet.</td></tr>"}</tbody>
                 </table>
+                <h4 style="color:#a7f3d0; margin:22px 0 6px;">Flagship Login Media (Database-Driven Video &amp; Poster)</h4>
+                <table class="ms-audit-table">
+                    <thead><tr><th>Flagship</th><th>Video URL</th><th>Poster URL</th><th>Upload / Save</th></tr></thead>
+                    <tbody>
+                        ${Object.keys(FLAGSHIP_LABELS).map(fk => {
+                            const cur = mediaMap[fk] || FLAGSHIP_BG[fk] || { video_url: "hero_video.mp4", poster_url: "bg/bg-satellite-earth.jpg" };
+                            const vVal = cur.video_url || cur.video || "";
+                            const pVal = cur.poster_url || cur.poster || "";
+                            return `
+                                <tr>
+                                    <td><strong>${FLAGSHIP_LABELS[fk]}</strong><br><span style="color:#94a3b8;font-size:10px;">${fk}</span></td>
+                                    <td><input type="text" class="ms-media-video" data-fk="${fk}" value="${vVal}" style="width:100%;background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:6px;padding:5px 7px;font-size:11px;" /></td>
+                                    <td><input type="text" class="ms-media-poster" data-fk="${fk}" value="${pVal}" style="width:100%;background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,0.25);border-radius:6px;padding:5px 7px;font-size:11px;" /></td>
+                                    <td style="white-space:nowrap;">
+                                        <label class="ms-pill-btn" style="display:inline-block;margin-right:4px;cursor:pointer;">
+                                            Upload Video
+                                            <input type="file" class="ms-media-upload" data-fk="${fk}" accept="video/mp4,video/webm,video/quicktime" style="display:none;" />
+                                        </label>
+                                        <button type="button" class="ms-pill-btn ms-media-save" data-fk="${fk}" style="background:#10b981;color:#022c22;font-weight:700;">Save</button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join("")}
+                    </tbody>
+                </table>
             `;
 
             async function updateUserAccess(uid, role, isActive) {
@@ -466,6 +527,49 @@
                 btn.addEventListener("click", () => {
                     const currentlyActive = btn.getAttribute("data-active") === "true";
                     updateUserAccess(btn.getAttribute("data-uid"), btn.getAttribute("data-role"), !currentlyActive);
+                });
+            });
+
+            box.querySelectorAll(".ms-media-save").forEach(btn => {
+                btn.addEventListener("click", async () => {
+                    const fk = btn.getAttribute("data-fk");
+                    const videoUrl = box.querySelector(`.ms-media-video[data-fk="${fk}"]`).value.trim();
+                    const posterUrl = box.querySelector(`.ms-media-poster[data-fk="${fk}"]`).value.trim();
+                    btn.textContent = "Saving...";
+                    const r = await fetch(getApiBase() + "/api/admin/flagships/media", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+                        body: JSON.stringify({ flagship_app: fk, video_url: videoUrl, poster_url: posterUrl, overlay_opacity: 0.55 })
+                    });
+                    if (!r.ok) {
+                        const errD = await r.json().catch(() => ({}));
+                        alert(errD.detail || "Failed to save media config");
+                        btn.textContent = "Save";
+                    } else {
+                        openAuditModal(token);
+                    }
+                });
+            });
+
+            box.querySelectorAll(".ms-media-upload").forEach(inp => {
+                inp.addEventListener("change", async () => {
+                    if (!inp.files || !inp.files[0]) return;
+                    const fk = inp.getAttribute("data-fk");
+                    const fd = new FormData();
+                    fd.append("flagship_app", fk);
+                    fd.append("media_type", "video");
+                    fd.append("file", inp.files[0]);
+                    const r = await fetch(getApiBase() + "/api/admin/flagships/media/upload", {
+                        method: "POST",
+                        headers: { "Authorization": `Bearer ${token}` },
+                        body: fd
+                    });
+                    if (!r.ok) {
+                        const errD = await r.json().catch(() => ({}));
+                        alert(errD.detail || "Upload failed");
+                    } else {
+                        openAuditModal(token);
+                    }
                 });
             });
         } catch (err) {
