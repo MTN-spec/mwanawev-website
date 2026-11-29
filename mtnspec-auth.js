@@ -53,7 +53,16 @@
         localStorage.setItem(USER_KEY, JSON.stringify(user));
     }
 
-    function clearSession() {
+    async function clearSession() {
+        const token = localStorage.getItem(TOKEN_KEY);
+        if (token) {
+            try {
+                await fetch(getApiBase() + "/api/auth/logout", {
+                    method: "POST",
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+            } catch (e) {}
+        }
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(USER_KEY);
         window.location.reload();
@@ -347,11 +356,21 @@
             const data = await res.json();
             if (!res.ok) throw new Error(data.detail || "Failed to fetch audit log");
 
+            const ROLES = ["FOUNDER_ADMIN", "EXECUTIVE_INVESTOR", "GEOLOGIST", "MINER_OPERATOR", "AGRONOMIST", "EXECUTIVE_VIEWER"];
             const usersRows = (data.users || []).map(u => `
                 <tr>
                     <td><strong>${u.full_name}</strong><br><span style="color:#94a3b8;font-size:11px;">${u.email}</span></td>
                     <td>${u.organization || "-"}</td>
-                    <td><span class="ms-role-tag">${u.role}</span></td>
+                    <td>
+                        <select class="ms-role-select" data-uid="${u.user_id}" data-active="${u.is_active}" style="background:#0f172a;color:#38bdf8;border:1px solid rgba(56,189,248,0.35);border-radius:6px;padding:4px 6px;font-size:11px;font-weight:700;">
+                            ${ROLES.map(r => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
+                        </select>
+                    </td>
+                    <td>
+                        <button type="button" class="ms-toggle-active" data-uid="${u.user_id}" data-role="${u.role}" data-active="${u.is_active}" style="padding:4px 8px;border-radius:6px;border:none;font-size:10.5px;font-weight:700;cursor:pointer;background:${u.is_active ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)"};color:${u.is_active ? "#34d399" : "#fca5a5"};">
+                            ${u.is_active ? "ACTIVE" : "SUSPENDED"}
+                        </button>
+                    </td>
                     <td>${u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "Never"}</td>
                 </tr>
             `).join("");
@@ -366,18 +385,64 @@
                 </tr>
             `).join("");
 
+            const secRows = (data.security_events || []).map(ev => `
+                <tr>
+                    <td><span class="ms-role-tag" style="color:${ev.event_type === "FAILED_LOGIN" || ev.event_type === "ACCESS_DENIED" ? "#fca5a5" : "#fbbf24"};border-color:rgba(251,191,36,0.35);">${ev.event_type}</span></td>
+                    <td>${ev.email || "-"}</td>
+                    <td>${ev.flagship_app || "-"}</td>
+                    <td>${ev.detail || "-"}</td>
+                    <td>${new Date(ev.created_at).toLocaleString()}</td>
+                </tr>
+            `).join("");
+
             box.innerHTML = `
-                <h4 style="color:#34d399; margin:12px 0 4px;">Registered Users (${(data.users || []).length})</h4>
+                <h4 style="color:#34d399; margin:12px 0 4px;">Registered Users & RBAC Controls (${(data.users || []).length})</h4>
                 <table class="ms-audit-table">
-                    <thead><tr><th>User</th><th>Organization</th><th>Role</th><th>Last Login</th></tr></thead>
-                    <tbody>${usersRows || "<tr><td colspan='4'>No users recorded yet.</td></tr>"}</tbody>
+                    <thead><tr><th>User</th><th>Organization</th><th>Role</th><th>Status</th><th>Last Login</th></tr></thead>
+                    <tbody>${usersRows || "<tr><td colspan='5'>No users recorded yet.</td></tr>"}</tbody>
                 </table>
                 <h4 style="color:#38bdf8; margin:20px 0 4px;">Recent Flagship Access Stream</h4>
                 <table class="ms-audit-table">
                     <thead><tr><th>Identity</th><th>Flagship</th><th>Role</th><th>IP</th><th>Timestamp</th></tr></thead>
                     <tbody>${loginRows || "<tr><td colspan='5'>No sessions recorded yet.</td></tr>"}</tbody>
                 </table>
+                <h4 style="color:#fbbf24; margin:20px 0 4px;">Security Audit Events (Failed Logins, Suspensions & Role Changes)</h4>
+                <table class="ms-audit-table">
+                    <thead><tr><th>Event</th><th>Email</th><th>App</th><th>Detail</th><th>Timestamp</th></tr></thead>
+                    <tbody>${secRows || "<tr><td colspan='5'>No security events recorded yet.</td></tr>"}</tbody>
+                </table>
             `;
+
+            async function updateUserAccess(uid, role, isActive) {
+                const updRes = await fetch(getApiBase() + "/api/admin/users/role", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+                    body: JSON.stringify({
+                        user_id: uid,
+                        role,
+                        allowed_flagships: ["mineral-hub", "agrishield", "paywega", "changeit"],
+                        is_active: isActive
+                    })
+                });
+                if (!updRes.ok) {
+                    const errD = await updRes.json().catch(() => ({}));
+                    alert(errD.detail || "Failed to update user");
+                } else {
+                    openAuditModal(token);
+                }
+            }
+
+            box.querySelectorAll(".ms-role-select").forEach(sel => {
+                sel.addEventListener("change", () => {
+                    updateUserAccess(sel.getAttribute("data-uid"), sel.value, sel.getAttribute("data-active") === "true");
+                });
+            });
+            box.querySelectorAll(".ms-toggle-active").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    const currentlyActive = btn.getAttribute("data-active") === "true";
+                    updateUserAccess(btn.getAttribute("data-uid"), btn.getAttribute("data-role"), !currentlyActive);
+                });
+            });
         } catch (err) {
             box.innerHTML = `<p style="color:#fca5a5;">${err.message}</p>`;
         }

@@ -35,11 +35,18 @@
         status: { connected: false, engine: "checking", boreholes: 0, claims: 0 }
     };
 
-    // Transparently route relative /api/* fetch calls to NMIH_API_BASE
+    // Transparently route relative /api/* fetch calls to NMIH_API_BASE and attach SSO Bearer token
     const nativeFetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
         if (typeof input === "string" && input.startsWith("/api/")) {
-            return nativeFetch(window.NMIH_API.url(input), init);
+            const opts = Object.assign({}, init || {});
+            const token = localStorage.getItem("mtnspec_sso_token");
+            if (token) {
+                opts.headers = Object.assign({}, opts.headers || {}, {
+                    "Authorization": "Bearer " + token
+                });
+            }
+            return nativeFetch(window.NMIH_API.url(input), opts);
         }
         return nativeFetch(input, init);
     };
