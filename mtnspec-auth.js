@@ -31,13 +31,22 @@
     }
 
     const FLAGSHIP_LABELS = {
-        "mineral-hub": "The National Mineral Intelligence Hub",
-        "agrishield": "Agri-Shield Sovereign Agritech GDSS",
-        "paywega": "PayWega Enterprise Settlement",
-        "changeit": "Change It Cashless Transit"
+        "mineral-hub": "Mineral Hub",
+        "agrishield": "Agri-Shield",
+        "paywega": "PayWega",
+        "changeit": "Change It"
+    };
+
+    // Configurable background visuals per flagship (swap video/poster paths anytime)
+    const FLAGSHIP_BG = {
+        "mineral-hub": { video: "hero_video.mp4", poster: "bg/bg-satellite-earth.jpg" },
+        "agrishield":  { video: "hero_video.mp4", poster: "bg/bg-dji-mavic3.jpg" },
+        "paywega":     { video: "hero_video.mp4", poster: "bg/bg-cosmos-night-earth.jpg" },
+        "changeit":    { video: "hero_video.mp4", poster: "hero_transport.png" }
     };
 
     const FLAGSHIP = detectFlagship();
+    const ASSET_PREFIX = FLAGSHIP === "changeit" ? "" : "../";
 
     function getSession() {
         try {
@@ -75,21 +84,29 @@
         style.textContent = `
             #mtnspec-auth-gate {
                 position: fixed; inset: 0; z-index: 99999;
-                background: radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.14), transparent 50%),
-                            radial-gradient(circle at 80% 80%, rgba(56, 189, 248, 0.12), transparent 50%),
-                            rgba(5, 10, 18, 0.92);
-                backdrop-filter: blur(22px);
+                background: #050a12;
                 display: flex; align-items: center; justify-content: center;
                 padding: 20px; font-family: 'Inter', 'Outfit', system-ui, sans-serif; color: #f8fafc;
+                overflow: hidden;
+            }
+            .ms-auth-bg-video {
+                position: absolute; inset: 0; width: 100%; height: 100%;
+                object-fit: cover; z-index: 0; opacity: 0.55;
+            }
+            .ms-auth-bg-scrim {
+                position: absolute; inset: 0; z-index: 1;
+                background: radial-gradient(circle at 50% 40%, rgba(5, 10, 18, 0.35), rgba(5, 10, 18, 0.85));
             }
             #mtnspec-auth-gate.hidden { display: none !important; }
             .ms-auth-card {
-                width: 100%; max-width: 440px;
-                background: rgba(13, 20, 33, 0.94);
+                position: relative; z-index: 2;
+                width: 100%; max-width: 400px;
+                background: rgba(11, 18, 30, 0.78);
+                backdrop-filter: blur(22px);
                 border: 1px solid rgba(16, 185, 129, 0.32);
                 border-radius: 20px;
-                padding: 28px;
-                box-shadow: 0 30px 80px rgba(0, 0, 0, 0.78), 0 0 40px rgba(16, 185, 129, 0.12);
+                padding: 26px;
+                box-shadow: 0 30px 80px rgba(0, 0, 0, 0.78);
             }
             .ms-auth-badge {
                 display: inline-flex; align-items: center; gap: 6px;
@@ -183,13 +200,21 @@
     }
 
     function renderAuthGate() {
+        const bg = FLAGSHIP_BG[FLAGSHIP] || { video: "hero_video.mp4", poster: "bg/bg-satellite-earth.jpg" };
         const gate = document.createElement("div");
         gate.id = "mtnspec-auth-gate";
         gate.innerHTML = `
+            <video class="ms-auth-bg-video" autoplay muted loop playsinline preload="auto" poster="${ASSET_PREFIX}${bg.poster}">
+                <source src="${ASSET_PREFIX}${bg.video}" type="video/mp4">
+            </video>
+            <div class="ms-auth-bg-scrim"></div>
             <div class="ms-auth-card">
-                <div class="ms-auth-badge">🔒 MTN-SPEC SOVEREIGN ACCESS CONTROL</div>
-                <h2 class="ms-auth-title">${FLAGSHIP_LABELS[FLAGSHIP] || "MTN-SPEC Flagship"}</h2>
-                <p class="ms-auth-sub">Verified identity required. Sign in once for seamless access across all MTN-SPEC flagships.</p>
+                <div class="ms-auth-badge">
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                    <span>MTN-SPEC ACCESS</span>
+                </div>
+                <h2 class="ms-auth-title">${FLAGSHIP_LABELS[FLAGSHIP] || "MTN-SPEC"}</h2>
+                <p class="ms-auth-sub">Sign in to continue.</p>
 
                 <div class="ms-auth-tabs">
                     <button type="button" class="ms-auth-tab active" data-mode="login">Sign In</button>
@@ -202,31 +227,31 @@
                     <div id="ms-reg-fields" style="display:none;">
                         <div class="ms-field">
                             <label>Full Name</label>
-                            <input type="text" id="ms-name" placeholder="e.g. Takunda Mhandu" />
+                            <input type="text" id="ms-name" placeholder="Full name" />
                         </div>
                         <div class="ms-field">
-                            <label>Organization / Company / Ministry</label>
-                            <input type="text" id="ms-org" placeholder="e.g. Mimosa Mining / Zimplats / Ministry of Mines" />
+                            <label>Organization</label>
+                            <input type="text" id="ms-org" placeholder="Company or organization" />
                         </div>
                         <div class="ms-field">
-                            <label>Phone Number</label>
+                            <label>Phone</label>
                             <input type="text" id="ms-phone" placeholder="+263 77 ..." />
                         </div>
                     </div>
                     <div class="ms-field">
-                        <label>Email Address</label>
+                        <label>Email</label>
                         <input type="email" id="ms-email" required placeholder="name@company.co.zw" />
                     </div>
                     <div class="ms-field">
                         <label>Password</label>
                         <input type="password" id="ms-password" required placeholder="••••••••" />
                     </div>
-                    <button type="submit" class="ms-submit-btn" id="ms-submit-btn">Sign In & Verify Identity</button>
+                    <button type="submit" class="ms-submit-btn" id="ms-submit-btn">Sign In</button>
                 </form>
 
                 <div class="ms-auth-footer">
-                    <a href="https://mtnspec.co.zw">&larr; Public Website</a>
-                    <span>PBKDF2-SHA256 • RBAC Audit</span>
+                    <a href="https://mtnspec.co.zw">&larr; mtnspec.co.zw</a>
+                    <span>SSO</span>
                 </div>
             </div>
         `;
@@ -243,7 +268,7 @@
                 tab.classList.add("active");
                 mode = tab.getAttribute("data-mode");
                 regFields.style.display = mode === "register" ? "block" : "none";
-                submitBtn.textContent = mode === "register" ? "Register & Enter Flagship" : "Sign In & Verify Identity";
+                submitBtn.textContent = mode === "register" ? "Create Account" : "Sign In";
                 errBox.style.display = "none";
             });
         });
@@ -252,7 +277,7 @@
             e.preventDefault();
             errBox.style.display = "none";
             submitBtn.disabled = true;
-            submitBtn.textContent = "Verifying...";
+            submitBtn.textContent = "Signing in...";
 
             const email = document.getElementById("ms-email").value.trim();
             const password = document.getElementById("ms-password").value;
@@ -286,7 +311,7 @@
                 errBox.style.display = "block";
             } finally {
                 submitBtn.disabled = false;
-                submitBtn.textContent = mode === "register" ? "Register & Enter Flagship" : "Sign In & Verify Identity";
+                submitBtn.textContent = mode === "register" ? "Create Account" : "Sign In";
             }
         });
     }

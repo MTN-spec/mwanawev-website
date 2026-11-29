@@ -186,22 +186,22 @@
                     </div>
                 </div>
                 <div style="display:flex; gap:6px; align-items:center;">
-                    <button id="ga-config-btn" type="button" title="Configure Live API Server URL" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;">⚙️</button>
+                    <button id="ga-config-btn" type="button" title="Configure Live API Server URL" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:11px;font-weight:700;">API</button>
                     <button id="ga-close-btn" type="button" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:18px;">&times;</button>
                 </div>
             </div>
             <div class="ga-target-bar">
                 <span id="ga-target-label" style="color:#34d399; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
-                    📍 ${activeTarget.name}
+                    ${activeTarget.name}
                 </span>
                 <span id="ga-coords-label" style="color:#94a3b8; font-family:monospace; flex-shrink:0;">
                     ${activeTarget.lat.toFixed(4)}, ${activeTarget.lng.toFixed(4)}
                 </span>
             </div>
             <div class="ga-chips">
-                <button class="ga-chip" data-q="Generate an executive JORC/SAMREC technical prospect appraisal for this target.">📋 JORC Prospectus</button>
-                <button class="ga-chip" data-q="Assess structural fault risk, rock competence, and vertical displacement near this target.">⚠️ Fault Risk</button>
-                <button class="ga-chip" data-q="Analyze subsurface MSZ borehole depth, oxide vs sulphide transition, and 10-PGE prospects.">💎 Borehole & PGEs</button>
+                <button class="ga-chip" data-q="Generate an executive JORC/SAMREC technical prospect appraisal for this target.">JORC Prospectus</button>
+                <button class="ga-chip" data-q="Assess structural fault risk, rock competence, and vertical displacement near this target.">Fault Risk</button>
+                <button class="ga-chip" data-q="Analyze subsurface MSZ borehole depth, oxide vs sulphide transition, and 10-PGE prospects.">Borehole & PGEs</button>
             </div>
             <div class="ga-messages" id="ga-messages">
                 <div class="ga-msg assistant">Click any claim or point on the map, or ask a question below. I query live PostGIS boreholes, faults, and resource blocks to appraise prospectivity and record inquiries.</div>
@@ -271,7 +271,7 @@
         activeTarget = { name, lat: Number(lat), lng: Number(lng) };
         const lbl = document.getElementById("ga-target-label");
         const coords = document.getElementById("ga-coords-label");
-        if (lbl) lbl.textContent = `📍 ${activeTarget.name}`;
+        if (lbl) lbl.textContent = activeTarget.name;
         if (coords) coords.textContent = `${activeTarget.lat.toFixed(4)}, ${activeTarget.lng.toFixed(4)}`;
     }
 
@@ -311,7 +311,7 @@
             }
         } catch (e) {
             if (loading) {
-                loading.textContent = `Cannot reach live PostGIS Advisor (${e.message}). Start FastAPI + PostgreSQL or configure your live API URL via the ⚙️ button.`;
+                loading.textContent = `Cannot reach live PostGIS Advisor (${e.message}). Start FastAPI + PostgreSQL or configure your live API URL via API.`;
             }
         }
     }
