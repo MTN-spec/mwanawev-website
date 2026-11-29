@@ -256,6 +256,23 @@
                     <button type="submit" class="ms-submit-btn" id="ms-submit-btn">Sign In</button>
                 </form>
 
+                <form id="ms-otp-form" style="display:none;">
+                    <div class="ms-field">
+                        <label>6-Digit Email Verification Code</label>
+                        <input type="text" id="ms-otp-code" maxlength="6" placeholder="123456" style="text-align:center;letter-spacing:0.35em;font-size:18px;font-weight:700;" required />
+                    </div>
+                    <button type="submit" class="ms-submit-btn" id="ms-otp-btn">Verify Email Code</button>
+                    <button type="button" id="ms-resend-otp" style="width:100%;margin-top:8px;background:none;border:none;color:#38bdf8;font-size:12px;cursor:pointer;">Resend 6-digit code</button>
+                </form>
+
+                <div id="ms-pending-box" style="display:none;padding:14px;border-radius:10px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);font-size:12.5px;color:#d1fae5;line-height:1.5;">
+                    <strong>Email Verified.</strong><br>
+                    Your account is pending MTN-SPEC Administrator approval. You will be notified once access is granted.
+                    <div style="margin-top:10px;">
+                        <button type="button" id="ms-back-login" class="ms-pill-btn">Back to Sign In</button>
+                    </div>
+                </div>
+
                 <div class="ms-auth-footer">
                     <a href="https://mtnspec.co.zw">&larr; mtnspec.co.zw</a>
                     <span>SSO</span>
@@ -288,22 +305,51 @@
         })();
 
         let mode = "login";
+        let pendingEmail = "";
+        const authForm = document.getElementById("ms-auth-form");
+        const otpForm = document.getElementById("ms-otp-form");
+        const pendingBox = document.getElementById("ms-pending-box");
         const errBox = document.getElementById("ms-auth-error");
         const regFields = document.getElementById("ms-reg-fields");
         const submitBtn = document.getElementById("ms-submit-btn");
+
+        function showOtpStep(email) {
+            pendingEmail = email;
+            authForm.style.display = "none";
+            pendingBox.style.display = "none";
+            otpForm.style.display = "block";
+            errBox.style.display = "none";
+        }
+
+        function showPendingStep() {
+            authForm.style.display = "none";
+            otpForm.style.display = "none";
+            pendingBox.style.display = "block";
+            errBox.style.display = "none";
+        }
+
+        document.getElementById("ms-back-login").addEventListener("click", () => {
+            pendingBox.style.display = "none";
+            otpForm.style.display = "none";
+            authForm.style.display = "block";
+            errBox.style.display = "none";
+        });
 
         gate.querySelectorAll(".ms-auth-tab").forEach(tab => {
             tab.addEventListener("click", () => {
                 gate.querySelectorAll(".ms-auth-tab").forEach(t => t.classList.remove("active"));
                 tab.classList.add("active");
                 mode = tab.getAttribute("data-mode");
+                authForm.style.display = "block";
+                otpForm.style.display = "none";
+                pendingBox.style.display = "none";
                 regFields.style.display = mode === "register" ? "block" : "none";
                 submitBtn.textContent = mode === "register" ? "Create Account" : "Sign In";
                 errBox.style.display = "none";
             });
         });
 
-        document.getElementById("ms-auth-form").addEventListener("submit", async (e) => {
+        authForm.addEventListener("submit", async (e) => {
             e.preventDefault();
             errBox.style.display = "none";
             submitBtn.disabled = true;
@@ -331,7 +377,19 @@
                 });
                 const data = await res.json().catch(() => ({}));
                 if (!res.ok) {
+                    if (String(data.detail || "").startsWith("EMAIL_NOT_VERIFIED")) {
+                        showOtpStep(email);
+                        return;
+                    }
+                    if (String(data.detail || "").startsWith("PENDING_APPROVAL")) {
+                        showPendingStep();
+                        return;
+                    }
                     throw new Error(data.detail || `Authentication failed (${res.status})`);
+                }
+                if (data.requires_otp) {
+                    showOtpStep(data.email || email);
+                    return;
                 }
                 saveSession(data.token, data.user);
                 gate.classList.add("hidden");
@@ -342,6 +400,52 @@
             } finally {
                 submitBtn.disabled = false;
                 submitBtn.textContent = mode === "register" ? "Create Account" : "Sign In";
+            }
+        });
+
+        otpForm.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            errBox.style.display = "none";
+            const otpBtn = document.getElementById("ms-otp-btn");
+            otpBtn.disabled = true;
+            otpBtn.textContent = "Verifying...";
+            try {
+                const code = document.getElementById("ms-otp-code").value.trim();
+                const res = await fetch(getApiBase() + "/api/auth/verify-otp", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email: pendingEmail, otp_code: code })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || "Invalid verification code");
+                showPendingStep();
+            } catch (err) {
+                errBox.textContent = err.message;
+                errBox.style.display = "block";
+            } finally {
+                otpBtn.disabled = false;
+                otpBtn.textContent = "Verify Email Code";
+            }
+        });
+
+        document.getElementById("ms-resend-otp").addEventListener("click", async () => {
+            if (!pendingEmail) return;
+            errBox.style.display = "none";
+            try {
+                const res = await fetch(getApiBase() + "/api/auth/resend-otp", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email: pendingEmail })
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.detail || "Could not resend code");
+                errBox.style.display = "block";
+                errBox.style.color = "#a7f3d0";
+                errBox.textContent = "A new 6-digit verification code has been sent.";
+            } catch (err) {
+                errBox.style.color = "#fca5a5";
+                errBox.textContent = err.message;
+                errBox.style.display = "block";
             }
         });
     }
@@ -428,8 +532,8 @@
                         </select>
                     </td>
                     <td>
-                        <button type="button" class="ms-toggle-active" data-uid="${u.user_id}" data-role="${u.role}" data-active="${u.is_active}" style="padding:4px 8px;border-radius:6px;border:none;font-size:10.5px;font-weight:700;cursor:pointer;background:${u.is_active ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.2)"};color:${u.is_active ? "#34d399" : "#fca5a5"};">
-                            ${u.is_active ? "ACTIVE" : "SUSPENDED"}
+                        <button type="button" class="ms-toggle-active" data-uid="${u.user_id}" data-role="${u.role}" data-active="${u.is_active}" style="padding:4px 8px;border-radius:6px;border:none;font-size:10.5px;font-weight:700;cursor:pointer;background:${u.is_active ? "rgba(16,185,129,0.2)" : (u.approval_status === "PENDING_APPROVAL" ? "rgba(56,189,248,0.22)" : "rgba(239,68,68,0.2)")};color:${u.is_active ? "#34d399" : (u.approval_status === "PENDING_APPROVAL" ? "#38bdf8" : "#fca5a5")};">
+                            ${u.is_active ? "ACTIVE (SUSPEND)" : (u.approval_status === "PENDING_APPROVAL" ? "APPROVE ACCESS" : (u.approval_status || "INACTIVE (ACTIVATE)"))}
                         </button>
                     </td>
                     <td>${u.last_login_at ? new Date(u.last_login_at).toLocaleString() : "Never"}</td>
