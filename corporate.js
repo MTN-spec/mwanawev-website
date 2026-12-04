@@ -179,17 +179,17 @@ function initHeroShowcasePane() {
             key: 'agrishield',
             tabLabel: 'AgriShield',
             tabIcon: 'fas fa-seedling',
-            sector: 'Remote Sensing & Deep-Learning Crop Monitoring',
-            domainText: 'agrishield.co.zw • mtnspec.co.zw/agrishield',
-            launchHref: 'agrishield/index.html',
-            external: false,
+            sector: 'Deep-Learning Crop Credit, EcoCash Tranches & Parametric AI',
+            domainText: 'mtn-spec.github.io/agrishield-live',
+            launchHref: 'https://mtn-spec.github.io/agrishield-live/',
+            external: true,
             detailsHref: '#platform-agrishield',
-            title: 'AgriShield Crop & Drought Intelligence',
-            desc: 'Monitors parcel-level crop vigour, root-zone soil moisture, and drought stress across 12+ satellite indices with Deep Learning & automated payouts.',
+            title: 'AgriShield — Deep-Learning Crop Credit & Parametric Insurance',
+            desc: 'Scores parcel yield and agronomic credit with a 4-layer Deep MLP, unlocks 3-stage EcoCash financing ($110–$450/ha), explains risks via CAIMEX AI, and triggers VCI < 35 drought payouts.',
             metrics: [
-                { val: '12+ Indices', lbl: 'Multi-Sensor EO' },
-                { val: 'Deep Learning', lbl: 'Stress Detection' },
-                { val: 'Parametric', lbl: 'Risk Triggers' }
+                { val: 'Deep MLP', lbl: 'Yield & Credit AI' },
+                { val: '3-Stage', lbl: 'EcoCash Tranches' },
+                { val: 'VCI < 35', lbl: 'Auto-Payouts' }
             ],
             media: [
                 { type: 'image', src: 'bg/bg-dji-mavic3.jpg', caption: 'DJI Aerial Survey & Multi-Sensor Crop Health Telemetry' }
