@@ -1,1322 +1,1215 @@
-document.addEventListener('DOMContentLoaded', () => {
-    const loginOverlay = document.getElementById('login-overlay');
-    const publicBtn = document.getElementById('btn-public-agri-explorer');
-    if (publicBtn && loginOverlay) {
-        publicBtn.addEventListener('click', () => {
-            loginOverlay.style.display = 'none';
+/**
+ * AgriShield Full Architecture Client (agrishield.co.zw)
+ * Connects the Sidebar + Slide-Over Panel + Bottom Index Strip UI
+ * directly to FastAPI + PostgreSQL/PostGIS + DJI M3 + CAIMEX + Open-Meteo.
+ * Zero dummy profiles, zero hardcoded records, zero emojis.
+ */
+(function () {
+    const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    const DEFAULT_API = isLocal ? "http://127.0.0.1:8001" : "https://api.agrishield.co.zw";
+
+    function getApiBase() {
+        const saved = localStorage.getItem("agrishield_api_base");
+        return (saved && saved.trim()) ? saved.trim().replace(/\/+$/, "") : DEFAULT_API;
+    }
+
+    let map, drawnItems, parcelLayerGroup, landBoundariesLayer, zimFarmsLayer, drawPolygonHandler;
+    let zimBoundaryLayer, zimProvincesLayer, zimDistrictsLayer, zimWardsLayer;
+    let baseLayers = {};
+    let currentBasemapKey = "satellite";
+    let drawnGeoJSON = null;
+    let selectedParcelId = null;
+    let selectedParcelObj = null;
+    let lastTelemetry = { ndvi: null, ndre: null, ndwi: null, vci: null };
+    let lastCaimexExplanation = "";
+    let activeCropFilter = "ALL";
+
+    function initMap() {
+        map = L.map("map", { zoomControl: false, preferCanvas: true }).setView([-18.34, 31.44], 9);
+
+        // Enforce strict GIS z-index stacking: Admin (410) < Zim Parcels (430) < Farm Boundaries (460) < Insured (480)
+        map.createPane("adminPane").style.zIndex = 410;
+        map.createPane("zimFarmsPane").style.zIndex = 430;
+        map.createPane("farmBoundariesPane").style.zIndex = 460;
+        map.createPane("insuredPane").style.zIndex = 480;
+
+        baseLayers = {
+            satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+                attribution: "Esri World Imagery"
+            }),
+            topo: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", {
+                attribution: "Esri World Topo"
+            }),
+            osm: L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+                attribution: "CartoDB Voyager (OSM)"
+            }),
+            dark: L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+                attribution: "CartoDB Dark Matter"
+            })
+        };
+        baseLayers.satellite.addTo(map);
+
+        drawnItems = new L.FeatureGroup();
+        map.addLayer(drawnItems);
+        zimBoundaryLayer = new L.FeatureGroup();
+        map.addLayer(zimBoundaryLayer);
+        zimProvincesLayer = new L.FeatureGroup();
+        zimDistrictsLayer = new L.FeatureGroup();
+        map.addLayer(zimDistrictsLayer);
+        zimWardsLayer = new L.FeatureGroup();
+        zimFarmsLayer = new L.FeatureGroup();
+        map.addLayer(zimFarmsLayer);
+        landBoundariesLayer = new L.FeatureGroup();
+        map.addLayer(landBoundariesLayer);
+        parcelLayerGroup = new L.FeatureGroup();
+        map.addLayer(parcelLayerGroup);
+
+        // Native Leaflet top-right toggle control for quick basemap & overlay switching
+        L.control.layers(
+            {
+                "Satellite (Esri)": baseLayers.satellite,
+                "Topographic (Esri)": baseLayers.topo,
+                "OpenStreetMap (Voyager)": baseLayers.osm,
+                "Dark GIS": baseLayers.dark
+            },
+            {
+                "Zimbabwe National Boundary": zimBoundaryLayer,
+                "Zimbabwe Provinces (10)": zimProvincesLayer,
+                "Zimbabwe Districts (91)": zimDistrictsLayer,
+                "Zimbabwe Wards (1,961)": zimWardsLayer,
+                "Zimbabwe Land Parcels (19,348)": zimFarmsLayer,
+                "Tobacco Farm Boundaries (1,503)": landBoundariesLayer,
+                "Registered Insured Parcels": parcelLayerGroup
+            },
+            { position: "topright", collapsed: true }
+        ).addTo(map);
+
+        const drawControl = new L.Control.Draw({
+            draw: { polyline: false, rectangle: true, circle: false, marker: false, circlemarker: false, polygon: true },
+            edit: { featureGroup: drawnItems }
+        });
+        map.addControl(drawControl);
+        drawPolygonHandler = new L.Draw.Polygon(map, drawControl.options.draw.polygon);
+
+        map.on(L.Draw.Event.CREATED, function (e) {
+            drawnItems.clearLayers();
+            drawnItems.addLayer(e.layer);
+            drawnGeoJSON = e.layer.toGeoJSON().geometry;
+            document.getElementById("p-geom-status").value = "Polygon captured (ready for PostGIS)";
+            openPanel("fields", "FIELDS & REGISTRATION");
+        });
+
+        map.on("mousemove", (ev) => {
+            document.getElementById("coords").textContent = `${ev.latlng.lat.toFixed(4)}°, ${ev.latlng.lng.toFixed(4)}°`;
+        });
+        map.on("zoomend", () => {
+            document.getElementById("zoom-level").textContent = `Zoom: ${map.getZoom()}`;
+        });
+
+        document.getElementById("zoom-in").addEventListener("click", () => map.zoomIn());
+        document.getElementById("zoom-out").addEventListener("click", () => map.zoomOut());
+        document.getElementById("locate-me").addEventListener("click", () => map.locate({ setView: true, maxZoom: 14 }));
+        document.getElementById("fullscreen").addEventListener("click", () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+            else document.exitFullscreen();
         });
     }
-    // Auto-allow public preview unless explicitly requesting auth
-    if (loginOverlay && !window.location.search.includes('login=1')) {
-        loginOverlay.style.display = 'none';
-    }
-});
-/* ============================================================
-   AGRI-SHIELD — Dashboard Application Logic
-   ============================================================ */
 
-document.addEventListener('DOMContentLoaded', () => {
-
-    // ─── Initialize Lucide Icons ───
-    lucide.createIcons();
-
-    // ─── Login Logic ───
-    const loginOverlay = document.getElementById('login-overlay');
-    const loginBtn = document.getElementById('login-btn');
-    const loginPass = document.getElementById('login-pass');
-    const loginError = document.getElementById('login-error');
-
-    function handleLogin() {
-        const pwd = loginPass.value.trim();
-        if (pwd === 'Mimosa@2030') {
-            loginOverlay.style.display = 'none';
-            loginOverlay.classList.add('hidden');
-            initData();
-        } else {
-            loginError.style.display = 'block';
-        }
-    }
-    if (loginBtn) {
-        loginBtn.addEventListener('click', handleLogin);
-        loginPass.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') handleLogin();
-        });
-    }
-
-    // ─── Initialize Leaflet Map ───
-    const map = L.map('map', {
-        center: [-17.275576, 29.990513],   // Initialized from start place.kmz
-        zoom: 11,
-        maxZoom: 24,
-        zoomControl: false,
-        attributionControl: false
-    });
-
-    // ─── Basemaps ───
-    const darkMatter = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        maxZoom: 24,
-        maxNativeZoom: 19,
-        subdomains: 'abcd'
-    });
-
-    const satellite = L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
-        maxZoom: 24,
-        maxNativeZoom: 20,
-        attribution: 'Imagery &copy; Google Maps'
-    });
-
-    const topographic = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
-        maxZoom: 24,
-        maxNativeZoom: 17,
-        attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, <a href="http://viewfinderpanoramas.org">SRTM</a> | Map style: &copy; <a href="https://opentopomap.org">OpenTopoMap</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC-BY-SA</a>)'
-    });
-
-    // Default to Satellite
-    satellite.addTo(map);
-
-    const baseMaps = {
-        "Dark Theme": darkMatter,
-        "High-Res Satellite": satellite,
-        "Topographic (Contours)": topographic
+    const PANEL_TITLES = {
+        fields: "FIELDS & REGISTRATION",
+        layers: "SATELLITE LAYERS",
+        credit: "CREDIT SCORE & TRANCHES",
+        drone: "DJI MAVIC 3 DRONE CALIBRATION",
+        caimex: "CAIMEX OPEN-WEIGHT AI",
+        claims: "PARAMETRIC ECOCASH PAYOUTS",
+        weather: "LIVE CLIMATE DATA",
+        analytics: "PORTFOLIO ANALYTICS"
     };
 
-    const farmersGroup = L.layerGroup().addTo(map);
+    function openPanel(panelName, titleOverride) {
+        const panel = document.getElementById("right-panel");
+        panel.classList.remove("collapsed");
+        document.querySelectorAll(".panel-content").forEach(el => el.classList.add("hidden"));
+        const target = document.getElementById(`panel-${panelName}`);
+        if (target) target.classList.remove("hidden");
+        document.getElementById("panel-title").textContent = titleOverride || PANEL_TITLES[panelName] || panelName.toUpperCase();
 
-    const overlayMaps = {
-        "Insured Farmers": farmersGroup
-    };
-
-    // Add Layer Control
-    L.control.layers(baseMaps, overlayMaps, { position: 'topright' }).addTo(map);
-
-    const fieldLayers = {};
-    let currentMode = 'gee'; // 'gee' or 'forecast'
-    let globalFarmersData = null;
-    let selectedFarm = null;
-
-    async function fetchWeatherData(lat = -17.3667, lng = 30.2, locName = 'Chinhoyi Region') {
-        try {
-            const locEl = document.getElementById('w-loc');
-            if (locEl) locEl.textContent = locName + ' (Open-Meteo API)';
-            document.getElementById('w-desc').textContent = 'Fetching Live Data...';
-
-            const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,precipitation,weather_code,wind_speed_10m&daily=et0_fao_evapotranspiration,precipitation_sum&hourly=soil_moisture_3_to_9cm&timezone=Africa%2FCairo&past_days=30`);
-            if (!response.ok) throw new Error('Weather API error');
-            const data = await response.json();
-
-            const current = data.current;
-            const daily = data.daily;
-            const hourly = data.hourly;
-
-            document.getElementById('w-temp').textContent = Math.round(current.temperature_2m) + '°';
-            document.getElementById('w-wind').textContent = current.wind_speed_10m + ' km/h';
-
-            const past30Precip = (daily && daily.precipitation_sum) ? daily.precipitation_sum.filter((_, i) => i < 30).reduce((a, b) => a + (b || 0), 0) : 0;
-            document.getElementById('w-precip').textContent = Math.round(past30Precip) + ' mm';
-
-            const todayEt0 = (daily && daily.et0_fao_evapotranspiration) ? (daily.et0_fao_evapotranspiration[30] || daily.et0_fao_evapotranspiration[0]) : 0;
-            document.getElementById('w-et0').textContent = (todayEt0 || 0).toFixed(1) + ' mm/d';
-
-            const sm = hourly && hourly.soil_moisture_3_to_9cm;
-            const currentSoil = sm ? sm[sm.length - 1] : null;
-            document.getElementById('w-soil').textContent = (currentSoil != null ? currentSoil.toFixed(2) : '--') + ' m³/m³';
-
-            const c = current.weather_code;
-            let desc = 'Clear', icon = '☀️';
-            if (c === 0) { desc = 'Clear sky'; icon = '☀️'; }
-            else if (c <= 3) { desc = 'Partly cloudy'; icon = '⛅'; }
-            else if (c === 45 || c === 48) { desc = 'Foggy'; icon = '🌫️'; }
-            else if (c <= 67) { desc = 'Rain'; icon = '🌧️'; }
-            else if (c <= 77) { desc = 'Snow'; icon = '❄️'; }
-            else if (c <= 82) { desc = 'Rain showers'; icon = '🌦️'; }
-            else if (c >= 95) { desc = 'Thunderstorm'; icon = '⛈️'; }
-
-            document.getElementById('w-desc').textContent = desc;
-            document.getElementById('w-icon').textContent = icon;
-        } catch (err) {
-            console.error('Error fetching weather:', err);
-            document.getElementById('w-desc').textContent = 'Live data unavailable';
-        }
-    }
-
-    function renderFarmersList() {
-        const panelFields = document.getElementById('panel-fields');
-        if (!panelFields || !globalFarmersData) return;
-        
-        // Remove existing card elements
-        panelFields.querySelectorAll('.field-card').forEach(c => c.remove());
-
-        globalFarmersData.features.forEach((feature, index) => {
-            const props = feature.properties;
-            const fieldId = 'field-' + index;
-
-            const isForecast = (currentMode === 'forecast');
-            const status = isForecast ? props.predicted_status_jan2026 : props.status;
-            const severity = isForecast ? props.predicted_risk_jan2026 : (props.Predicted_Risk || '0');
-            const color = isForecast ? props.predicted_color_jan2026 : props.color;
-
-            const nameParts = props.name.trim().split(' ');
-            const initials = nameParts.length > 1
-                ? (nameParts[0][0] + nameParts[1][0]).toUpperCase()
-                : props.name.substring(0, 2).toUpperCase();
-
-            const farmSize = (Math.abs(Math.sin(index * 42)) * 20 + 2).toFixed(1); // 2-22 ha
-            const yieldEst = (farmSize * (props.ndvi * 1.2 + 0.8)).toFixed(1);
-            const thumbClass = status === 'severe' || status === 'triggered' ? 'critical' : (status === 'moderate' || status === 'alert' ? 'alert' : 'healthy');
-
-            const card = document.createElement('div');
-            card.className = 'field-card';
-            card.id = fieldId;
-            card.dataset.status = status; 
-
-            let payoutHtml = '';
-            if (status === 'severe' || status === 'triggered') {
-                payoutHtml = `<div style="margin-top: 5px; font-size: 10px; color: #ef4444; font-weight: bold; display: flex; align-items: center; gap: 4px;">
-                                <i data-lucide="zap" style="width:10px; height:10px;"></i> Processing ZB Smart Claim +$200
-                              </div>`;
-            }
-
-            if (isForecast) {
-                card.innerHTML = `
-                    <div class="field-card-thumb">
-                        <div class="field-avatar" style="background: ${color}; color: #fff;">${initials}</div>
-                        <span class="field-status-dot ${status}"></span>
-                    </div>
-                    <div class="field-card-info" style="width: 100%;">
-                        <h4>${props.name}</h4>
-                        <div class="field-meta">
-                            <span><i data-lucide="leaf" style="width:12px;height:12px"></i> Tobacco</span>
-                            <span style="margin-left:8px">• ${farmSize} ha</span>
-                        </div>
-                        <div class="field-indices" style="margin-bottom: 6px;">
-                            <span class="idx-pill ${thumbClass}">Severity: ${severity}</span>
-                            <span class="idx-pill healthy" style="margin-left:5px; background: rgba(96,165,250,0.15); color: #60a5fa;">VHI: ${props.predicted_vhi_jan2026 || '0'}</span>
-                        </div>
-                        <div style="padding: 6px; background: rgba(245,158,11,0.05); border-left: 3px solid #f59e0b; border-radius: 4px; margin-top: 5px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                <span style="font-size: 10px; color: #94a3b8; text-transform: uppercase; display: flex; align-items: center;"><i data-lucide="trending-up" style="width:10px; height:10px; margin-right:4px; color: #f59e0b;"></i>Jan 2026 Forecast</span>
-                                <span style="font-size: 11px; font-weight: 600; color: #f59e0b;">Spatiotemporal ML Model</span>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            } else {
-                card.innerHTML = `
-                    <div class="field-card-thumb">
-                        <div class="field-avatar" style="background: ${color}; color: #fff;">${initials}</div>
-                        <span class="field-status-dot ${status}"></span>
-                    </div>
-                    <div class="field-card-info" style="width: 100%;">
-                        <h4>${props.name}</h4>
-                        <div class="field-meta">
-                            <span><i data-lucide="leaf" style="width:12px;height:12px"></i> Tobacco</span>
-                            <span style="margin-left:8px">• ${farmSize} ha</span>
-                        </div>
-                        <div class="field-indices" style="margin-bottom: 6px;">
-                            <span class="idx-pill ${thumbClass}">Severity: ${severity}</span>
-                            <span class="idx-pill healthy" style="margin-left:5px">NDVI: ${props.ndvi || '0'}</span>
-                        </div>
-                        <div style="padding: 6px; background: rgba(59,130,246,0.05); border-left: 3px solid #3b82f6; border-radius: 4px; margin-top: 5px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center;">
-                                <span style="font-size: 10px; color: #94a3b8; text-transform: uppercase; display: flex; align-items: center;"><i data-lucide="info" style="width:10px; height:10px; margin-right:4px;"></i>Prediction Basis</span>
-                                <span style="font-size: 11px; font-weight: 600; color: #3b82f6;">SMI: ${props.smi_regional != null ? props.smi_regional : 'N/A'} (Regional)</span>
-                            </div>
-                            ${payoutHtml}
-                        </div>
-                    </div>
-                `;
-            }
-            panelFields.appendChild(card);
-
-            const layer = fieldLayers[fieldId];
-            card.addEventListener('click', () => {
-                if (!layer) return;
-                selectedFarm = feature; 
-                let center;
-                if (layer.getBounds) {
-                    map.flyToBounds(layer.getBounds().pad(0.5), { duration: 1.2 });
-                    center = layer.getBounds().getCenter();
-                } else {
-                    map.flyTo(layer.getLatLng(), 15, { duration: 1.2 });
-                    center = layer.getLatLng();
-                }
-                
-                const popupContent = `
-                    <div style="font-family: 'Inter', sans-serif; padding: 6px; min-width: 220px;">
-                        <h3 style="margin: 0 0 6px 0; color: #fff; font-size: 14px;">${props.name}</h3>
-                        <p style="margin: 0 0 4px 0; font-size: 11px; color: #8b99ab;">Area: <strong>${farmSize} ha</strong></p>
-                        <p style="margin: 0 0 4px 0; font-size: 11px; color: #8b99ab;">Est. Yield: <strong>${yieldEst} tons</strong></p>
-                        <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 6px 0;">
-                        ${isForecast ? `
-                            <p style="margin: 0; font-size: 12px; color: #e8ecf1;">Predicted Jan 2026 Risk: <strong style="color: ${color};">${props.predicted_status_jan2026.toUpperCase()}</strong></p>
-                            <p style="margin: 4px 0 0 0; font-size: 12px; color: #e8ecf1;">Predicted VHI: <strong>${props.predicted_vhi_jan2026}</strong></p>
-                        ` : `
-                            <p style="margin: 0; font-size: 12px; color: #e8ecf1;">Current Risk Status: <strong style="color: ${props.color};">${props.status.toUpperCase()}</strong></p>
-                            <p style="margin: 4px 0 0 0; font-size: 12px; color: #e8ecf1;">Current VHI Index: <strong>${props.hybrid_risk_score || 'N/A'}</strong></p>
-                        `}
-                        <div style="margin-top:10px; padding:10px; background:rgba(34,197,94,0.1); border:1px solid rgba(34,197,94,0.3); border-radius:6px;">
-                            <div style="font-size:10px; color:#94a3b8; margin-bottom:5px; text-transform:uppercase; letter-spacing:0.5px">ZB Bank Smile Wallet</div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:2px">
-                                <span style="color:#8b99ab">Account:</span>
-                                <span style="color:#e8ecf1; font-family:monospace">${props.zb_account || 'N/A'}</span>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; margin-bottom:2px">
-                                <span style="color:#8b99ab">Mobile:</span>
-                                <span style="color:#e8ecf1; font-family:monospace">${props.zb_mobile || 'N/A'}</span>
-                            </div>
-                            <div style="display:flex; justify-content:space-between; border-top:1px solid rgba(255,255,255,0.05); margin-top:5px; padding-top:5px">
-                                <span style="color:#22c55e; font-weight:bold">Current Balance:</span>
-                                <span style="color:#22c55e; font-weight:bold">$${props.wallet_balance || 0}</span>
-                            </div>
-                        </div>
-                        ${props.status === 'triggered' ? `
-                            <button id="payout-btn-${props.name}" onclick="window.triggerPayout('${props.name}')" style="margin-top:10px; width:100%; background:#22c55e; border:none; color:white; padding:10px; border-radius:4px; font-weight:bold; cursor:pointer; font-family:Inter,sans-serif; display:flex; align-items:center; justify-content:center; gap:8px;">
-                                💸 TRIGGER ZB SMART PAYOUT
-                            </button>
-                        ` : ''}
-                        <button onclick="window.open('https://ee-mhandutakunda.projects.earthengine.app/view/agri-shield?lon=${center.lng.toFixed(5)}&lat=${center.lat.toFixed(5)}&zoom=16', '_blank')" style="margin-top:10px; width:100%; background:rgba(37,99,235,0.2); border:1px solid #2563eb; color:#60a5fa; padding:8px; border-radius:4px; font-weight:bold; cursor:pointer; font-family:Inter,sans-serif;">
-                            🛰️ Deep GEE Analytics
-                        </button>
-                    </div>
-                `;
-                layer.bindPopup(popupContent, { className: 'dark-popup' }).openPopup();
-                
-                // Update Weather Panel dynamically
-                fetchWeatherData(center.lat, center.lng, props.name);
-            });
+        document.querySelectorAll(".sidebar-nav .nav-btn").forEach(btn => {
+            btn.classList.toggle("active", btn.getAttribute("data-panel") === panelName);
         });
-        
-        lucide.createIcons();
     }
 
-    function initData() {
-        fetchWeatherData(-17.2755, 29.9905, 'Matabeleland North'); 
-        loadForecast(); 
-        loadRegionalIndices(); 
-        loadDashboardSummary(); 
-        loadClaims();
-        
-        fetch('/api/farmers')
-            .then(res => {
-                if (!res.ok) throw new Error("API Offline");
-                return res.json();
-            })
-            .catch(() => {
-                console.warn("Live API not found, falling back to static farmer_db.json");
-                return fetch('data/farmer_db.json').then(res => res.json());
-            })
-            .then(data => {
-                globalFarmersData = data;
-                farmersGroup.clearLayers();
-                
-                data.features.forEach((feature, index) => {
-                    const props = feature.properties;
-                    const coords = feature.geometry.coordinates;
-                    const geomType = feature.geometry.type;
-                    const fieldId = 'field-' + index;
-
-                    let layer;
-                    if (geomType === 'Point') {
-                        layer = L.circleMarker([coords[1], coords[0]], {
-                            radius: 8, color: props.color, fillColor: props.color, fillOpacity: 0.4, weight: 2
-                        }).addTo(farmersGroup);
-                    } else if (geomType === 'LineString' || geomType === 'Polygon') {
-                        let latLngs = [];
-                        let sourceCoords = geomType === 'Polygon' ? coords[0] : coords;
-                        sourceCoords.forEach(c => latLngs.push([c[1], c[0]]));
-
-                        layer = L.polygon(latLngs, {
-                            color: props.color, weight: 2, fillColor: props.color, fillOpacity: 0.25,
-                            dashArray: props.status === 'triggered' ? '6,4' : null
-                        }).addTo(farmersGroup);
-                    }
-
-                    if (!layer) return;
-                    layer.properties = props;
-                    fieldLayers[fieldId] = layer;
-
-                    layer.on('click', () => {
-                        selectedFarm = feature; 
-                        const cardEl = document.getElementById(fieldId);
-                        if (cardEl) {
-                            cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                            cardEl.style.background = 'rgba(96,165,250,0.15)';
-                            setTimeout(() => {
-                                cardEl.style.background = '';
-                            }, 1500);
-                        }
-                        const center = layer.getBounds ? layer.getBounds().getCenter() : layer.getLatLng();
-                        fetchWeatherData(center.lat, center.lng, props.name);
-                    });
-
-                    if (props.status === 'triggered') {
-                        const center = layer.getBounds ? layer.getBounds().getCenter() : layer.getLatLng();
-                        L.circleMarker(center, {
-                            radius: 12, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.3, weight: 2, className: 'pulse-marker'
-                        }).addTo(farmersGroup);
-                    }
-                });
-
-                renderFarmersList();
-            })
-            .catch(err => console.error('Error loading farms:', err));
-    }
-
-    function loadForecast() {
-        const forecastList = document.getElementById('forecast-list');
-        if (!forecastList) return;
-
-        fetch('/api/predict')
-            .then(res => res.ok ? res.json() : {forecast: []})
-            .then(data => {
-                forecastList.innerHTML = '';
-                if (data.status === 'error' || !data.forecast) {
-                    forecastList.innerHTML = `<p style="color: #94a3b8; font-size: 13px;">Drought forecast model offline</p>`;
+    function wireSidebarAndLayers() {
+        document.querySelectorAll(".sidebar-nav .nav-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const p = btn.getAttribute("data-panel");
+                if (btn.id === "nav-draw") {
+                    if (drawPolygonHandler) drawPolygonHandler.enable();
                     return;
                 }
+                if (p && p !== "none") openPanel(p);
+            });
+        });
 
-                data.forecast.forEach(item => {
-                    const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-                    const monthName = monthNames[(item.month - 1) % 12];
-                    const riskClass = item.risk_level === 'High' ? 'triggered' : (item.risk_level === 'Moderate' ? 'warning' : 'healthy');
+        document.getElementById("panel-close").addEventListener("click", () => {
+            document.getElementById("right-panel").classList.toggle("collapsed");
+        });
 
-                    const div = document.createElement('div');
-                    div.className = 'timeline-item ' + riskClass;
-                    div.innerHTML = `
-                        <div class="timeline-dot"></div>
-                        <div class="timeline-content">
-                            <div style="display:flex; justify-content:space-between; align-items:center">
-                                <span class="timeline-date">${monthName} 2026 (${item.horizon})</span>
-                                <span class="idx-pill ${riskClass}">${item.risk_level} Risk</span>
-                            </div>
-                            <p style="margin: 5px 0 0; color: #e8ecf1">Predicted VHI Index: <strong>${item.predicted_vhi}</strong></p>
-                            <div class="spi-bar" style="height: 4px; margin-top: 8px;">
-                                <div class="spi-marker" style="left: ${item.predicted_vhi}%"></div>
-                                <div class="spi-gradient"></div>
-                            </div>
-                        </div>
-                    `;
-                    forecastList.appendChild(div);
-                });
-                lucide.createIcons();
-            })
-            .catch(err => console.error("Forecast error:", err));
-    }
+        document.querySelectorAll(".layer-card").forEach(card => {
+            card.addEventListener("click", () => {
+                document.querySelectorAll(".layer-card").forEach(c => c.classList.remove("active"));
+                card.classList.add("active");
+                document.getElementById("active-layer-name").textContent = card.getAttribute("data-layer");
+                document.getElementById("active-layer-range").textContent = card.getAttribute("data-range");
+            });
+        });
 
-    function loadRegionalIndices() {
-        fetch('/api/regional_indices')
-            .then(res => res.ok ? res.json() : null)
-            .then(data => {
-                if (!data) return;
-                if (document.getElementById('idx-ndvi-val')) document.getElementById('idx-ndvi-val').textContent = data.ndvi.toFixed(2);
-                if (document.getElementById('idx-vci-val')) document.getElementById('idx-vci-val').textContent = data.vci.toFixed(1);
-                if (document.getElementById('idx-tci-val')) document.getElementById('idx-tci-val').textContent = data.tci.toFixed(1);
-                if (document.getElementById('idx-vhi-val')) document.getElementById('idx-vhi-val').textContent = data.vhi.toFixed(1);
-                if (document.getElementById('idx-spi1-val')) document.getElementById('idx-spi1-val').textContent = data.spi1.toFixed(2);
-                if (document.getElementById('idx-spi3-val')) document.getElementById('idx-spi3-val').textContent = data.spi3.toFixed(2);
-                if (document.getElementById('idx-smi-val')) document.getElementById('idx-smi-val').textContent = data.smi != null ? data.smi.toFixed(2) + ' m³' : 'N/A';
-                if (document.getElementById('idx-lst-val')) document.getElementById('idx-lst-val').textContent = data.lst != null ? data.lst.toFixed(1) + '°C' : 'N/A';
-                if (document.getElementById('idx-et-val')) document.getElementById('idx-et-val').textContent = data.et != null ? data.et.toFixed(1) + ' mm/d' : 'N/A';
-                if (document.getElementById('idx-rh-val')) document.getElementById('idx-rh-val').textContent = data.rh != null ? data.rh.toFixed(2) : 'N/A';
-                if (document.getElementById('idx-precip-val')) document.getElementById('idx-precip-val').textContent = data.precip != null ? data.precip.toFixed(1) + ' mm' : 'N/A';
-
-                const mapBar = (val, max, elId) => {
-                    if (val == null) return;
-                    const el = document.querySelector(`#${elId} .idx-bar-fill`);
-                    if (el) el.style.width = Math.min(Math.max((val / max) * 100, 0), 100) + '%';
-                };
-
-                mapBar(data.ndvi + 1, 2, 'idx-ndvi');
-                mapBar(data.vci, 100, 'idx-vci');
-                mapBar(data.tci, 100, 'idx-tci');
-                mapBar(data.vhi, 100, 'idx-vhi');
-                mapBar(data.spi1 + 3, 6, 'idx-spi1');
-                mapBar(data.spi3 + 3, 6, 'idx-spi3');
-                mapBar(data.smi, 1.0, 'idx-smi');
-                mapBar(data.lst, 50, 'idx-lst');
-                mapBar(data.et, 10, 'idx-et');
-                mapBar(data.rh, 1.0, 'idx-rh');
-                mapBar(data.precip, 200, 'idx-precip');
-            })
-            .catch(err => console.error('Error loading regional indices:', err));
-    }
-
-    function loadDashboardSummary() {
-        fetch('/api/dashboard_summary')
-            .then(res => res.ok ? res.json() : null)
-            .then(data => {
-                if (!data) return;
-
-                const droughtMonths = document.getElementById('drought-months');
-                if (droughtMonths) droughtMonths.textContent = data.drought_duration + ' months';
-
-                const seasonLabel = document.getElementById('season-label');
-                if (seasonLabel) seasonLabel.textContent = `Live satellite-derived metrics (${data.season} season)`;
-
-                const spiVal = document.getElementById('spi-live-val');
-                const spiLabel = document.getElementById('spi-live-label');
-                if (spiVal && data.latest_spi1 !== null) {
-                    spiVal.textContent = data.latest_spi1;
-                    const spiNum = parseFloat(data.latest_spi1);
-                    let spiDesc = 'Normal';
-                    if (spiNum <= -2) spiDesc = 'Extreme Drought';
-                    else if (spiNum <= -1.5) spiDesc = 'Severe Drought';
-                    else if (spiNum <= -1) spiDesc = 'Moderate Drought';
-                    else if (spiNum <= -0.5) spiDesc = 'Mild Drought';
-                    else if (spiNum >= 2) spiDesc = 'Extremely Wet';
-                    else if (spiNum >= 1) spiDesc = 'Wet';
-                    if (spiLabel) spiLabel.textContent = '(' + spiDesc + ')';
-
-                    const spiMarker = document.querySelector('.spi-bar .spi-marker');
-                    if (spiMarker) spiMarker.style.left = Math.min(Math.max(((spiNum + 3) / 6) * 100, 0), 100) + '%';
-                }
-
-                if (data.ndvi_timeseries && data.ndvi_timeseries.length > 0) {
-                    const chartContainer = document.getElementById('ndvi-chart');
-                    if (chartContainer) {
-                        const ts = data.ndvi_timeseries;
-                        const ndviValues = ts.map(d => d.ndvi);
-                        const minVal = Math.min(...ndviValues) - 0.05;
-                        const maxVal = Math.max(...ndviValues) + 0.05;
-                        const range = maxVal - minVal || 0.1;
-                        const width = 300;
-                        const height = 100;
-
-                        const points = ts.map((d, i) => {
-                            const x = (i / (ts.length - 1)) * width;
-                            const y = height - ((d.ndvi - minVal) / range) * (height - 10) - 5;
-                            return `${x},${y}`;
-                        });
-                        const pathD = 'M' + points.join(' L');
-                        const areaD = pathD + ` L${width},${height} L0,${height} Z`;
-
-                        const monthLabels = ts.map(d => {
-                            const parts = d.date.split('-');
-                            const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-                            return monthNames[parseInt(parts[1]) - 1] || parts[1];
-                        });
-                        const labelHTML = monthLabels.map((m, i) =>
-                            i % 2 === 0 ? `<span>${m}</span>` : ''
-                        ).join('');
-
-                        const threshNdvi = 0.3;
-                        const threshY = height - ((threshNdvi - minVal) / range) * (height - 10) - 5;
-
-                        chartContainer.innerHTML = `
-                            <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">
-                                <defs>
-                                    <linearGradient id="ndviGrad" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stop-color="#10b981" stop-opacity="0.3"/>
-                                        <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-                                    </linearGradient>
-                                </defs>
-                                <path d="${pathD}" fill="none" stroke="#10b981" stroke-width="2"/>
-                                <path d="${areaD}" fill="url(#ndviGrad)"/>
-                                <line x1="0" y1="${threshY}" x2="${width}" y2="${threshY}" stroke="#ef4444" stroke-width="1" stroke-dasharray="4,4" opacity="0.6"/>
-                                <text x="250" y="${threshY - 3}" font-size="8" fill="#ef4444" font-family="Inter">Trigger</text>
-                                ${points.map((p, i) => {
-                                    const [px, py] = p.split(',');
-                                    return `<circle cx="${px}" cy="${py}" r="2.5" fill="#10b981" opacity="0.8"/>`;
-                                }).join('')}
-                            </svg>
-                            <div class="chart-labels">${labelHTML}</div>
-                        `;
-                    }
-                }
-            })
-            .catch(err => console.error('Dashboard summary error:', err));
-    }
-
-    // ─── ZB Sandbox Integration Functions ───
-    
-    window.triggerPayout = function(farmerName) {
-        const btn = document.getElementById(`payout-btn-${farmerName}`);
-        if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = `<i data-lucide="refresh-cw" class="animate-spin" style="width:14px;height:14px"></i> INITIATING ZB AUTH...`;
-            lucide.createIcons();
-        }
-
-        // We use a small delay to show the "Auth" step in the UI for the pitch, 
-        // even though the backend performs it sequentially.
-        setTimeout(() => {
-            if (btn) btn.innerHTML = `<i data-lucide="refresh-cw" class="animate-spin" style="width:14px;height:14px"></i> EXECUTING PAYOUT...`;
-            lucide.createIcons();
-            
-            fetch(`/api/payout/${farmerName}`, { method: 'POST' })
-                .then(res => {
-                    if (!res.ok) return res.json().then(err => { throw new Error(err.detail || "API Error") });
-                    return res.json();
-                })
-                .then(data => {
-                    console.log("ZB Payout Result:", data);
-                    if (btn) {
-                        if (data.status === "Success") {
-                            btn.style.background = "#15803d";
-                            btn.innerHTML = `<i data-lucide="check-circle" style="width:14px;height:14px"></i> Payout Successful!`;
-                        } else {
-                            btn.style.background = "#ef4444";
-                            btn.innerHTML = `<i data-lucide="x-circle" style="width:14px;height:14px"></i> Payout Failed`;
-                            btn.disabled = false;
-                        }
-                        lucide.createIcons();
-                    }
-                    loadClaims(); // Refresh the feed
-                    if (data.status === "Success") {
-                        alert(`ZB Sandbox Success: Payout ${data.record.id} processed via ref ${data.record.zb_ref}.`);
-                    } else {
-                        alert(`ZB Sandbox Failed: ${data.message || "Transaction rejected by Sandbox"}`);
-                    }
-                })
-                .catch(err => {
-                    console.error("Payout error", err);
-                    if (btn) {
-                        btn.disabled = false;
-                        btn.style.background = "#ef4444";
-                        btn.innerHTML = "Retry ZB Payout";
-                    }
-                    alert(`Error: ${err.message}`);
-                });
-        }, 1000);
-    };
-
-    function loadClaims() {
-        const panelClaims = document.getElementById('panel-claims');
-        if (!panelClaims) return;
-
-        fetch('/api/claims')
-            .then(res => res.json())
-            .then(data => {
-                // Keep the stats summary but clear the history
-                const timeline = panelClaims.querySelector('.claims-timeline');
-                if (!timeline) return;
-                
-                // Clear only existing timeline items
-                timeline.querySelectorAll('.timeline-item').forEach(i => i.remove());
-
-                data.claims.forEach(claim => {
-                    const item = document.createElement('div');
-                    item.className = 'timeline-item ' + (claim.status === 'Success' ? 'triggered' : 'warning');
-                    item.innerHTML = `
-                        <div class="timeline-dot"></div>
-                        <div class="timeline-content">
-                            <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:4px">
-                                <span class="timeline-date">${claim.timestamp}</span>
-                                <span style="font-family:monospace; font-size:10px; color:#10b981; background:rgba(16,185,129,0.1); padding:2px 6px; border-radius:4px">${claim.id}</span>
-                            </div>
-                            <p style="margin: 0; font-weight:600; color:#fff">${claim.farmer_name} — Smart Payout</p>
-                            <p style="margin: 4px 0; font-size:11px; color:#94a3b8">${claim.narration}</p>
-                            <div style="display:flex; justify-content:space-between; margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.05)">
-                                <span style="color:#60a5fa; font-weight:bold">${claim.amount} ${claim.currency}</span>
-                                <span style="color:#94a3b8; font-size:11px">${claim.equivalent}</span>
-                            </div>
-                        </div>
-                    `;
-                    timeline.appendChild(item);
+        document.querySelectorAll(".basemap-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const key = btn.getAttribute("data-basemap");
+                if (!baseLayers[key]) return;
+                if (baseLayers[currentBasemapKey]) map.removeLayer(baseLayers[currentBasemapKey]);
+                baseLayers[key].addTo(map);
+                currentBasemapKey = key;
+                document.querySelectorAll(".basemap-btn").forEach(b => {
+                    b.style.opacity = b === btn ? "1" : "0.75";
                 });
             });
-    }
-
-    // ─── Map Controls ───
-    document.getElementById('zoom-in').addEventListener('click', () => map.zoomIn());
-    document.getElementById('zoom-out').addEventListener('click', () => map.zoomOut());
-    document.getElementById('locate-me').addEventListener('click', () => {
-        map.setView([-17.275576, 29.990513], 11);
-    });
-    document.getElementById('fullscreen').addEventListener('click', () => {
-        if (!document.fullscreenElement) {
-            document.documentElement.requestFullscreen();
-        } else {
-            document.exitFullscreen();
-        }
-    });
-
-    // Update coords display on mouse move
-    map.on('mousemove', (e) => {
-        const lat = e.latlng.lat.toFixed(2);
-        const lng = e.latlng.lng.toFixed(2);
-        document.getElementById('coords').textContent = `${lat}°S, ${lng}°E`;
-    });
-    map.on('zoomend', () => {
-        document.getElementById('zoom-level').textContent = `Zoom: ${map.getZoom()}`;
-    });
-
-
-    // ─── AOI Drawing Tools (Leaflet.draw) ───
-    const drawnItems = new L.FeatureGroup();
-    map.addLayer(drawnItems);
-
-    const drawControl = new L.Control.Draw({
-        position: 'topleft',
-        draw: {
-            polygon: {
-                allowIntersection: false,
-                showArea: true,
-                shapeOptions: { color: '#60a5fa', weight: 2, fillColor: '#60a5fa', fillOpacity: 0.15 }
-            },
-            rectangle: {
-                shapeOptions: { color: '#8b5cf6', weight: 2, fillColor: '#8b5cf6', fillOpacity: 0.15 }
-            },
-            circle: {
-                shapeOptions: { color: '#f59e0b', weight: 2, fillColor: '#f59e0b', fillOpacity: 0.15 }
-            },
-            polyline: {
-                shapeOptions: { color: '#10b981', weight: 3 }
-            },
-            marker: true,
-            circlemarker: false
-        },
-        edit: {
-            featureGroup: drawnItems,
-            remove: true
-        }
-    });
-
-    let drawControlActive = false;
-
-    // Toggle draw toolbar via sidebar button
-    const drawBtn = document.getElementById('nav-draw');
-    if (drawBtn) {
-        drawBtn.addEventListener('click', () => {
-            if (drawControlActive) {
-                map.removeControl(drawControl);
-                drawBtn.classList.remove('active');
-                drawControlActive = false;
-            } else {
-                map.addControl(drawControl);
-                drawBtn.classList.add('active');
-                drawControlActive = true;
-            }
         });
-    }
 
-    // Handle newly created shapes
-    map.on(L.Draw.Event.CREATED, (e) => {
-        const layer = e.layer;
-        const type = e.layerType;
+        const bindChk = (id, layer) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener("change", () => {
+                if (el.checked) map.addLayer(layer);
+                else map.removeLayer(layer);
+            });
+        };
+        bindChk("toggle-zim-boundary", zimBoundaryLayer);
+        bindChk("toggle-zim-provinces", zimProvincesLayer);
+        bindChk("toggle-zim-districts", zimDistrictsLayer);
+        bindChk("toggle-zim-wards", zimWardsLayer);
+        bindChk("toggle-master-parcels", landBoundariesLayer);
+        bindChk("toggle-zim-farms", zimFarmsLayer);
+        bindChk("toggle-insured-parcels", parcelLayerGroup);
 
-        let popupContent = `<div style="font-family:Inter,sans-serif;font-size:12px;color:#e8ecf1">`;
-        popupContent += `<strong style="color:#60a5fa;text-transform:uppercase">${type}</strong><br>`;
-
-        if (type === 'polygon' || type === 'rectangle') {
-            const latlngs = layer.getLatLngs()[0];
-            const area = L.GeometryUtil ? L.GeometryUtil.geodesicArea(latlngs) : 0;
-            if (area > 0) {
-                const hectares = (area / 10000).toFixed(2);
-                popupContent += `<span style="color:#8b99ab">Area:</span> <span style="color:#10b981;font-weight:600">${hectares} ha</span><br>`;
-            }
-        } else if (type === 'circle') {
-            const radius = layer.getRadius();
-            const areaM2 = Math.PI * radius * radius;
-            const hectares = (areaM2 / 10000).toFixed(2);
-            popupContent += `<span style="color:#8b99ab">Radius:</span> ${radius.toFixed(0)} m<br>`;
-            popupContent += `<span style="color:#8b99ab">Area:</span> <span style="color:#10b981;font-weight:600">${hectares} ha</span><br>`;
-        } else if (type === 'polyline') {
-            let totalDist = 0;
-            const coords = layer.getLatLngs();
-            for (let i = 1; i < coords.length; i++) {
-                totalDist += coords[i - 1].distanceTo(coords[i]);
-            }
-            popupContent += `<span style="color:#8b99ab">Length:</span> ${(totalDist / 1000).toFixed(2)} km<br>`;
-        } else if (type === 'marker') {
-            const ll = layer.getLatLng();
-            popupContent += `<span style="color:#8b99ab">Lat:</span> ${ll.lat.toFixed(5)}<br>`;
-            popupContent += `<span style="color:#8b99ab">Lng:</span> ${ll.lng.toFixed(5)}<br>`;
-        }
-
-        popupContent += `</div>`;
-        layer.bindPopup(popupContent, { className: 'dark-popup' });
-        drawnItems.addLayer(layer);
-    });
-
-    map.on(L.Draw.Event.DELETED, () => {
-        console.log('AOI shapes deleted');
-    });
-
-
-    // ─── Sidebar Navigation ───
-    const navBtns = document.querySelectorAll('.sidebar-nav .nav-btn');
-    const panelTitle = document.getElementById('panel-title');
-    const rightPanel = document.getElementById('right-panel');
-    const mapContainer = document.getElementById('map-container');
-    const bottomPanel = document.getElementById('indices-bottom-bar') || document.getElementById('bottom-panel');
-
-    const panelMap = {
-        'fields': { title: 'INSURED FIELDS', content: 'panel-fields' },
-        'layers': { title: 'SATELLITE LAYERS', content: 'panel-layers' },
-        'claims': { title: 'WALLET & PAYOUTS', content: 'panel-claims' },
-        'weather': { title: 'CLIMATE CONDITIONS', content: 'panel-weather' },
-        'analytics': { title: 'PORTFOLIO ANALYTICS', content: 'panel-analytics' },
-        'notifications': { title: 'NOTIFICATIONS', content: 'panel-notifications' }
-    };
-
-    function showPanel(panelKey) {
-        // Hide all panel contents
-        document.querySelectorAll('.panel-content').forEach(p => p.classList.add('hidden'));
-
-        if (panelKey && panelMap[panelKey]) {
-            const cfg = panelMap[panelKey];
-            panelTitle.textContent = cfg.title;
-            document.getElementById(cfg.content).classList.remove('hidden');
-            rightPanel.classList.remove('closed');
-            mapContainer.classList.remove('panel-closed');
-            if (bottomPanel) bottomPanel.classList.remove('panel-closed');
-        }
-    }
-
-    navBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
-            navBtns.forEach(b => b.classList.remove('active'));
-            btn.classList.add('active');
-
-            const panelKey = btn.dataset.panel;
-            if (panelKey === 'none') {
-                // Keep current panel
-            } else {
-                showPanel(panelKey);
-            }
+        document.getElementById("aoi-upload-btn").addEventListener("click", () => {
+            document.getElementById("aoi-file-input").click();
         });
-    });
-
-    // Close panel button
-    document.getElementById('panel-close').addEventListener('click', () => {
-        rightPanel.classList.toggle('closed');
-        mapContainer.classList.toggle('panel-closed');
-        bottomPanel.classList.toggle('panel-closed');
-        setTimeout(() => map.invalidateSize(), 300);
-    });
-
-    // (Field card click listeners are now attached dynamically in initData)
-
-
-    // ─── Search & Global Filter Logic ───
-    function applyFilters() {
-        const query = (document.getElementById('search-input')?.value || '').toLowerCase();
-        const activeFilter = document.querySelector('.filter-chip.active')?.dataset.filter || 'all';
-
-        document.querySelectorAll('.field-card').forEach(card => {
-            const name = card.querySelector('h4').textContent.toLowerCase();
-            const crop = "tobacco"; // We hardcoded it in the UI
-            const matchesQuery = name.includes(query) || crop.includes(query);
-            const matchesFilter = activeFilter === 'all' || card.dataset.status === activeFilter;
-
-            if (matchesQuery && matchesFilter) {
-                card.style.display = 'flex';
-            } else {
-                card.style.display = 'none';
-            }
-        });
-    }
-
-    // Bind Search Bar
-    const searchInput = document.getElementById('search-input');
-    if (searchInput) {
-        searchInput.addEventListener('input', applyFilters);
-    }
-
-    // Bind Filter Chips
-    const filterChips = document.querySelectorAll('.filter-chip');
-    filterChips.forEach(chip => {
-        chip.addEventListener('click', () => {
-            filterChips.forEach(c => c.classList.remove('active'));
-            chip.classList.add('active');
-            applyFilters();
-        });
-    });
-
-
-    // ─── Mode Selector Toggle Bindings ───
-    const modeGeeBtn = document.getElementById('mode-gee');
-    const modeForecastBtn = document.getElementById('mode-forecast');
-    if (modeGeeBtn && modeForecastBtn) {
-        modeGeeBtn.addEventListener('click', () => {
-            if (currentMode === 'gee') return;
-            currentMode = 'gee';
-            modeGeeBtn.classList.add('active');
-            modeForecastBtn.classList.remove('active');
-            updateMapLayers();
-            renderFarmersList();
-            applyFilters();
-        });
-        
-        modeForecastBtn.addEventListener('click', () => {
-            if (currentMode === 'forecast') return;
-            currentMode = 'forecast';
-            modeForecastBtn.classList.add('active');
-            modeGeeBtn.classList.remove('active');
-            updateMapLayers();
-            renderFarmersList();
-            applyFilters();
-        });
-    }
-
-    function updateMapLayers() {
-        farmersGroup.eachLayer(layer => {
-            if (layer.properties) {
-                const props = layer.properties;
-                const isForecast = (currentMode === 'forecast');
-                
-                const color = isForecast ? props.predicted_color_jan2026 : props.color;
-                const status = isForecast ? props.predicted_status_jan2026 : props.status;
-                
-                layer.setStyle({
-                    color: color,
-                    fillColor: color,
-                    dashArray: (status === 'triggered' || status === 'severe') ? '6,4' : null
-                });
-            }
-        });
-    }
-
-    // ─── Layer Tabs ───
-    const layerTabs = document.querySelectorAll('.layer-tab');
-    layerTabs.forEach(tab => {
-        tab.addEventListener('click', () => {
-            layerTabs.forEach(t => t.classList.remove('active'));
-            tab.classList.add('active');
-
-            const category = tab.dataset.tab;
-            document.querySelectorAll('.layer-card').forEach(card => {
-                if (category === 'all') {
-                    card.style.display = 'flex';
+        document.getElementById("aoi-file-input").addEventListener("change", async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                let gj = null;
+                if (file.name.toLowerCase().endsWith(".kml")) {
+                    const dom = new DOMParser().parseFromString(text, "text/xml");
+                    gj = toGeoJSON.kml(dom);
                 } else {
-                    card.style.display = card.dataset.category === category ? 'flex' : 'none';
+                    gj = JSON.parse(text);
                 }
-            });
+                const feat = gj.type === "FeatureCollection" ? gj.features[0] : gj;
+                if (feat && feat.geometry) {
+                    drawnGeoJSON = feat.geometry;
+                    drawnItems.clearLayers();
+                    const lyr = L.geoJSON(feat).addTo(drawnItems);
+                    map.fitBounds(lyr.getBounds(), { padding: [40, 40] });
+                    document.getElementById("p-geom-status").value = `Loaded from ${file.name}`;
+                    openPanel("fields");
+                }
+            } catch (err) {
+                alert("Could not parse AOI file: " + err.message);
+            }
         });
-    });
+    }
 
-    // ─── Satellite Layer Tile Definitions ───
-    const layerCards = document.querySelectorAll('.layer-card');
-    const indexRanges = {
-        'ndvi': '-1.0 — 1.0',
-        'vci': '0 — 100%',
-        'vhi': '0 — 100%',
-        'evi': '0.0 — 1.0',
-        'smi': '0.0 — 1.0',
-        'ndwi': '-1.0 — 1.0',
-        'rainfall': '0 — 100mm',
-        'lst': '15°C — 45°C',
-        'risk': 'Low — Severe',
-        'truecolor': 'Natural'
-    };
-    const indexGradients = {
-        'ndvi': 'linear-gradient(90deg, #d73027, #fee08b, #1a9850)',
-        'vhi': 'linear-gradient(90deg, #d73027, #fee08b, #1a9850)',
-        'vci': 'linear-gradient(90deg, #800000, #ff0000, #ffff00, #00ff00)',
-        'evi': 'linear-gradient(90deg, #63300a, #ffff00, #00ff00, #004000)',
-        'smi': 'linear-gradient(90deg, #ff0000, #ffa500, #ffff00, #008000, #0000ff)',
-        'ndwi': 'linear-gradient(90deg, #ff7f00, #ffffff, #0000ff)',
-        'rainfall': 'linear-gradient(90deg, #f7fbff, #6baed6, #08306b)',
-        'lst': 'linear-gradient(90deg, #313695, #abd9e9, #fee090, #d73027)',
-        'risk': 'linear-gradient(90deg, #1a9850, #91cf60, #d9ef8b, #fee08b, #fc8d59, #d73027)',
-        'truecolor': 'none'
-    };
+    async function apiFetch(path, opts) {
+        const res = await fetch(getApiBase() + path, opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        return data;
+    }
 
-    const satelliteLayers = {};
-    let activeOverlay = null;
-    let activeLayerKey = null;
-
-    // NASA GIBS — MODIS NDVI (16-day, 250m)
-    satelliteLayers['ndvi'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_NDVI_8Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.7,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'NASA GIBS MODIS NDVI'
-    });
-
-    // NASA GIBS — MODIS Land Surface Temperature
-    satelliteLayers['lst'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_Land_Surface_Temp_Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.7,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'NASA GIBS MODIS LST'
-    });
-
-    // ESRI World Imagery (True Color satellite)
-    satelliteLayers['truecolor'] = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        opacity: 0.9,
-        attribution: 'Esri World Imagery'
-    });
-
-    // NASA GIBS — CHIRPS-like Precipitation
-    satelliteLayers['rainfall'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'IMERG_Precipitation_Rate',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.65,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'NASA GIBS GPM IMERG'
-    });
-
-    // Sentinel-2 Cloudless (EVI/NDWI approximation via visual bands)
-    satelliteLayers['ndwi'] = L.tileLayer('https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2021_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg', {
-        opacity: 0.7,
-        attribution: 'EOX Sentinel-2 Cloudless'
-    });
-
-    // EVI — Use MODIS EVI from GIBS
-    satelliteLayers['evi'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_EVI_8Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.7,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'NASA GIBS MODIS EVI'
-    });
-
-    // VCI — Derived (placeholder using NDVI layer with different styling)
-    satelliteLayers['vci'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_NDVI_8Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.6,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'VCI (derived from MODIS NDVI baseline)'
-    });
-
-    // SMI — Soil Moisture from SMAP (NASA GIBS)
-    satelliteLayers['smi'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'SMAP_L4_Analyzed_Root_Zone_Soil_Moisture',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.65,
-        time: '2024-01-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'NASA SMAP L4 Soil Moisture'
-    });
-
-    // Risk Map — Semi-transparent red overlay using MODIS Thermal Anomalies
-    satelliteLayers['risk'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_Thermal_Anomalies_Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.6,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'AI Risk Score (MODIS Thermal)'
-    });
-
-    // VHI — Proxy
-    satelliteLayers['vhi'] = L.tileLayer.wms('https://gibs.earthdata.nasa.gov/wms/epsg3857/best/wms.cgi', {
-        layers: 'MODIS_Terra_NDVI_8Day',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.7,
-        time: '2024-04-10',
-        crs: L.CRS.EPSG3857,
-        attribution: 'VHI Proxy'
-    });
-
-    layerCards.forEach(card => {
-        card.addEventListener('click', () => {
-            layerCards.forEach(c => c.classList.remove('active'));
-            card.classList.add('active');
-
-            const layer = card.dataset.layer;
-            const name = card.querySelector('.layer-name').textContent;
-
-            // Update badge safely
-            const indexBadge = document.getElementById('active-index-badge');
-            if (indexBadge) {
-                indexBadge.querySelector('span:first-of-type').textContent = name;
-                indexBadge.querySelector('.index-range').textContent = indexRanges[layer] || '';
-                indexBadge.querySelector('.index-color-swatch').style.background = indexGradients[layer] || '';
+    async function refreshHealth() {
+        const dbPill = document.getElementById("db-pill");
+        const caimexPill = document.getElementById("caimex-pill");
+        try {
+            const h = await apiFetch("/api/agrishield/health");
+            if (h.database_connected) {
+                dbPill.className = "status-pill";
+                dbPill.textContent = `PostGIS Live (${h.counts.parcels || 0} Parcels)`;
+                document.getElementById("a-farmers").textContent = h.counts.farmers ?? 0;
+                document.getElementById("a-parcels").textContent = h.counts.parcels ?? 0;
+            } else {
+                dbPill.className = "status-pill offline";
+                dbPill.textContent = "PostGIS Disconnected";
             }
-
-            // Toggle satellite overlay on map
-            if (activeOverlay) {
-                map.removeLayer(activeOverlay);
-                activeOverlay = null;
+            if (h.caimex_configured) {
+                caimexPill.className = "status-pill";
+                caimexPill.textContent = `CAIMEX Ready (${h.caimex_model})`;
+            } else {
+                caimexPill.className = "status-pill offline";
+                caimexPill.textContent = "CAIMEX Key Needed";
             }
+        } catch (e) {
+            dbPill.className = "status-pill offline";
+            dbPill.textContent = "Backend Offline";
+            caimexPill.className = "status-pill offline";
+            caimexPill.textContent = "CAIMEX Offline";
+        }
+    }
 
-            if (activeLayerKey === layer) {
-                activeLayerKey = null;
+    async function refreshFarmers() {
+        const sel = document.getElementById("p-farmer");
+        try {
+            const data = await apiFetch("/api/agrishield/farmers");
+            const list = data.farmers || [];
+            sel.innerHTML = `<option value="">Select registered farmer...</option>` +
+                list.map(f => `<option value="${f.farmer_id}">${f.full_name} (${f.district})</option>`).join("");
+        } catch (e) {
+            sel.innerHTML = `<option value="">Backend offline</option>`;
+        }
+    }
+
+    async function refreshParcels() {
+        const box = document.getElementById("parcels-list");
+        parcelLayerGroup.clearLayers();
+        try {
+            const data = await apiFetch("/api/agrishield/parcels");
+            const parcels = (data.parcels || []).filter(p =>
+                activeCropFilter === "ALL" || String(p.crop_type || "").toLowerCase().includes(activeCropFilter.toLowerCase())
+            );
+            const totalHa = parcels.reduce((acc, p) => acc + (p.verified_hectares || 0), 0);
+            document.getElementById("a-ha").textContent = `${totalHa.toFixed(2)} ha`;
+
+            if (!parcels.length) {
+                box.textContent = "No parcels registered in PostGIS yet.";
                 return;
             }
+            box.innerHTML = "";
+            parcels.forEach(p => {
+                const div = document.createElement("div");
+                div.className = `parcel-row ${p.parcel_id === selectedParcelId ? "active" : ""}`;
+                div.innerHTML = `
+                    <strong>${p.parcel_name}</strong> (${p.crop_type})<br>
+                    <span style="color:#94a3b8;">${p.farmer_name} | ${p.verified_hectares} ha verified | Score: ${p.agronomic_score ?? "--"}</span>
+                `;
+                div.addEventListener("click", () => selectParcel(p));
+                box.appendChild(div);
 
-            if (satelliteLayers[layer]) {
-                activeOverlay = satelliteLayers[layer];
-                map.addLayer(activeOverlay);
-                activeLayerKey = layer;
-            }
-        });
-    });
-
-    // ─── Bottom Indices Panel Toggle ───
-    const layersToggle = document.getElementById('layers-toggle');
-    if (layersToggle && bottomPanel) {
-        layersToggle.addEventListener('click', () => {
-            bottomPanel.classList.toggle('collapsed');
-            const isCollapsed = bottomPanel.classList.contains('collapsed');
-            layersToggle.querySelector('span').textContent = isCollapsed ? 'Show' : 'Hide';
-
-            const mapInfo = document.querySelector('.map-info');
-            const indexBadge = document.getElementById('active-index-badge');
-            if (mapInfo) mapInfo.style.bottom = isCollapsed ? '44px' : '';
-            if (indexBadge) indexBadge.style.bottom = isCollapsed ? '44px' : '';
-        });
-    }
-
-
-    // ─── Resize Map on Window Resize ───
-    window.addEventListener('resize', () => map.invalidateSize());
-
-    // Initial panel
-    showPanel('fields');
-    document.getElementById('nav-fields').classList.add('active');
-    document.getElementById('nav-dashboard').classList.remove('active');
-
-    // ─── Custom Popup Styles ───
-    const style = document.createElement('style');
-    style.textContent = `
-        .dark-popup .leaflet-popup-content-wrapper {
-            background: rgba(22, 33, 48, 0.95);
-            color: #e8ecf1;
-            border-radius: 8px;
-            border: 1px solid rgba(255,255,255,0.1);
-            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-            backdrop-filter: blur(8px);
-        }
-        .dark-popup .leaflet-popup-tip {
-            background: rgba(22, 33, 48, 0.95);
-            border: 1px solid rgba(255,255,255,0.1);
-        }
-        .dark-popup .leaflet-popup-close-button {
-            color: #8b99ab !important;
-        }
-        .pulse-marker {
-            animation: pulse-ring 2s ease infinite;
-        }
-        @keyframes pulse-ring {
-            0% { opacity: 1; }
-            50% { opacity: 0.4; }
-            100% { opacity: 1; }
-        }
-    `;
-    document.head.appendChild(style);
-
-    // ─── Live Weather API (Open-Meteo) ───
-    async function fetchLiveWeather() {
-        try {
-            // Chinhoyi Coordinates
-            const lat = -17.2755;
-            const lng = 29.9905;
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,precipitation,weather_code,wind_speed_10m&hourly=soil_moisture_0_to_1cm,et0_fao_evapotranspiration&timezone=Africa%2FHarare`;
-
-            const res = await fetch(url);
-            const data = await res.json();
-
-            if (!data || !data.current) return;
-
-            const current = data.current;
-            // Get current hour index roughly
-            const currentHourStr = current.time.substring(0, 14) + "00";
-            const hourIdx = data.hourly.time.indexOf(currentHourStr) !== -1 ? data.hourly.time.indexOf(currentHourStr) : 12;
-
-            const soilMoisture = (data.hourly.soil_moisture_0_to_1cm[hourIdx] !== undefined) ? data.hourly.soil_moisture_0_to_1cm[hourIdx] : 0.15;
-            const et0 = (data.hourly.et0_fao_evapotranspiration[hourIdx] !== undefined) ? data.hourly.et0_fao_evapotranspiration[hourIdx] : 4.1;
-
-            // DOM
-            const wTemp = document.getElementById('w-temp');
-            const wDesc = document.getElementById('w-desc');
-            const wIcon = document.getElementById('w-icon');
-            const wPrecip = document.getElementById('w-precip');
-            const wWind = document.getElementById('w-wind');
-            const wSoil = document.getElementById('w-soil');
-            const wEt0 = document.getElementById('w-et0');
-
-            if (wTemp) wTemp.textContent = current.temperature_2m;
-            if (wPrecip) wPrecip.textContent = current.precipitation + ' mm';
-            if (wWind) wWind.textContent = current.wind_speed_10m + ' km/h';
-            if (wSoil) wSoil.textContent = soilMoisture + ' m³/m³';
-            if (wEt0) wEt0.textContent = et0 + ' mm/d';
-
-            // Weather Code Translation (WMO)
-            const code = current.weather_code;
-            let condition = "Clear";
-            let emoji = "☀️";
-            if (code === 1 || code === 2) { condition = "Partly Cloudy"; emoji = "⛅"; }
-            else if (code === 3) { condition = "Overcast"; emoji = "☁️"; }
-            else if (code >= 45 && code <= 48) { condition = "Fog"; emoji = "🌫️"; }
-            else if (code >= 51 && code <= 67) { condition = "Rain / Showers"; emoji = "🌧️"; }
-            else if (code >= 71 && code <= 77) { condition = "Snow"; emoji = "❄️"; }
-            else if (code >= 80 && code <= 82) { condition = "Heavy Rain"; emoji = "⛈️"; }
-            else if (code >= 95) { condition = "Thunderstorm"; emoji = "🌩️"; }
-
-            if (wDesc) wDesc.textContent = condition;
-            if (wIcon) wIcon.textContent = emoji;
-
-            // Live Drought SPI calculation based on soil moisture
-            const spiMarker = document.querySelector('.spi-marker');
-            if (spiMarker) {
-                const spiPercent = Math.min(Math.max((soilMoisture / 0.4) * 100, 5), 95);
-                spiMarker.style.left = spiPercent + '%';
-            }
-
-        } catch (error) {
-            console.error("Failed to fetch live weather:", error);
-            const wDesc = document.getElementById('w-desc');
-            if (wDesc) wDesc.textContent = "API Offline";
-        }
-    }
-
-    // ─── AOI Upload Logic ───
-    const aoiUploadBtn = document.getElementById('aoi-upload-btn');
-    const aoiFileInput = document.getElementById('aoi-file-input');
-
-    if (aoiUploadBtn && aoiFileInput) {
-        aoiUploadBtn.addEventListener('click', () => {
-            aoiFileInput.click();
-        });
-
-        aoiFileInput.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-
-            const name = file.name.toLowerCase();
-            const reader = new FileReader();
-
-            const processGeoJSON = (geojson) => {
-                const layer = L.geoJSON(geojson, {
-                    style: {
-                        color: '#60a5fa',
-                        weight: 2,
-                        fillColor: '#3b82f6',
-                        fillOpacity: 0.2
-                    }
-                });
-                
-                // Add to the drawnItems group so it can be edited/deleted
-                layer.eachLayer(l => drawnItems.addLayer(l));
-                map.fitBounds(drawnItems.getBounds());
-            };
-
-            if (name.endsWith('.kml')) {
-                reader.onload = function(evt) {
-                    const kmlText = evt.target.result;
-                    const parser = new DOMParser();
-                    const kmlDoc = parser.parseFromString(kmlText, 'text/xml');
-                    if (window.toGeoJSON) {
-                        const geojson = toGeoJSON.kml(kmlDoc);
-                        processGeoJSON(geojson);
-                    } else {
-                        alert("KML parser not loaded.");
-                    }
-                };
-                reader.readAsText(file);
-            } 
-            else if (name.endsWith('.kmz')) {
-                reader.onload = async function(evt) {
-                    try {
-                        const zip = await JSZip.loadAsync(evt.target.result);
-                        // Find the first .kml file inside
-                        const kmlFile = Object.keys(zip.files).find(key => key.toLowerCase().endsWith('.kml'));
-                        if (!kmlFile) throw new Error("No KML found inside KMZ.");
-                        
-                        const kmlText = await zip.files[kmlFile].async('string');
-                        const parser = new DOMParser();
-                        const kmlDoc = parser.parseFromString(kmlText, 'text/xml');
-                        if (window.toGeoJSON) {
-                            processGeoJSON(toGeoJSON.kml(kmlDoc));
-                        }
-                    } catch(err) {
-                        alert("Error parsing KMZ: " + err.message);
-                    }
-                };
-                reader.readAsArrayBuffer(file);
-            }
-            else if (name.endsWith('.zip') || name.endsWith('.shp')) {
-                reader.onload = async function(evt) {
-                    try {
-                        if (window.shp) {
-                            const geojson = await shp(evt.target.result);
-                            processGeoJSON(geojson);
-                        } else {
-                            alert("Shapefile parser not loaded.");
-                        }
-                    } catch(err) {
-                        alert("Error parsing Shapefile: " + err.message);
-                    }
-                };
-                reader.readAsArrayBuffer(file);
-            } else {
-                alert("Please upload a .kml, .kmz, or .shp (.zip) file.");
-            }
-            
-            // Reset input
-            aoiFileInput.value = '';
-        });
-    }
-
-    // ─── Drive GeoTIFF Overlay Logic ───
-    const driveSelect = document.getElementById('drive-image-select');
-    let driveRasterLayer = null;
-
-    if (driveSelect) {
-        fetch('/api/drive_images')
-            .then(res => res.ok ? res.json() : {images: []})
-            .then(data => {
-                if (data.images && data.images.length > 0) {
-                    data.images.forEach(img => {
-                        const opt = document.createElement('option');
-                        opt.value = img.path;
-                        opt.textContent = `🗺️ ${img.name}`;
-                        driveSelect.appendChild(opt);
-                    });
-                } else {
-                    driveSelect.innerHTML = '<option value="">🗺️ No maps found in Drive</option>';
-                    driveSelect.disabled = true;
+                if (p.geometry) {
+                    const layer = L.geoJSON(p.geometry, {
+                        pane: "insuredPane",
+                        style: { color: p.parcel_id === selectedParcelId ? "#38bdf8" : "#10b981", weight: 2.5, fillOpacity: 0.25 }
+                    }).addTo(parcelLayerGroup);
+                    layer.on("click", () => selectParcel(p));
                 }
-            })
-            .catch(err => console.error("Could not load drive maps", err));
+            });
+        } catch (e) {
+            box.textContent = `Unable to reach PostGIS (${e.message}).`;
+        }
+    }
 
-        driveSelect.addEventListener('change', async (e) => {
-            const urlPath = e.target.value;
-            
-            if (driveRasterLayer) {
-                map.removeLayer(driveRasterLayer);
-                driveRasterLayer = null;
+    async function refreshPayouts() {
+        const box = document.getElementById("payouts-list");
+        try {
+            const data = await apiFetch("/api/agrishield/payouts");
+            const list = data.payouts || [];
+            const sum = list.reduce((acc, x) => acc + (x.payout_usd || 0), 0);
+            document.getElementById("a-payouts").textContent = `$${sum.toFixed(2)}`;
+            if (!list.length) {
+                box.textContent = "No parametric payouts triggered yet.";
+                return;
             }
-            if (!urlPath) return;
+            box.textContent = list.map(po =>
+                `${po.ecocash_ref} | ${po.full_name} (${po.parcel_name}) | $${po.payout_usd} | VCI ${po.trigger_vci}% | ${po.status}`
+            ).join("\n");
+        } catch (e) {
+            box.textContent = "Payout ledger offline.";
+        }
+    }
 
-            // Extract filename from path (e.g., /data/gee_exports/map.tif -> map.tif)
-            const filename = urlPath.split('/').pop();
-            const tileUrl = `/api/tiles/${filename}/{z}/{x}/{y}.png`;
+    async function fetchLiveWeather(lat, lng, label) {
+        try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,precipitation,wind_speed_10m&daily=et0_fao_evapotranspiration&timezone=auto`;
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const d = await res.json();
+            const cur = d.current || {};
+            document.getElementById("w-temp").textContent = cur.temperature_2m ?? "--";
+            document.getElementById("w-precip").textContent = `${cur.precipitation ?? "--"} mm`;
+            document.getElementById("w-wind").textContent = `${cur.wind_speed_10m ?? "--"} km/h`;
+            document.getElementById("w-et0").textContent = `${d.daily?.et0_fao_evapotranspiration?.[0] ?? "--"} mm/d`;
+            document.getElementById("w-desc").textContent = "Live Open-Meteo Telemetry";
+            document.getElementById("w-loc").textContent = label || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+            document.getElementById("idx-temp-val").textContent = `${cur.temperature_2m ?? "--"}°C`;
+            document.getElementById("idx-precip-val").textContent = `${cur.precipitation ?? "--"}mm`;
+        } catch (e) {}
+    }
+
+    function selectParcel(p, fitMap = true) {
+        selectedParcelId = p.parcel_id;
+        selectedParcelObj = p;
+        lastCaimexExplanation = "";
+        const ha = Number(p.verified_hectares || p.area_ha || 0);
+        const ratioText = p.boundary_ratio != null ? ` (Ratio: ${p.boundary_ratio})` : "";
+        document.getElementById("selected-parcel-lbl").textContent =
+            `Active: ${p.parcel_name} (${p.farmer_name || "Cadastre"}) — ${ha.toFixed(2)} ha${ratioText}`;
+        const caimexLbl = document.getElementById("caimex-parcel-lbl");
+        if (caimexLbl) {
+            caimexLbl.textContent = `Active Parcel: ${p.parcel_name} (${p.crop_type || "Crop"}, ${ha.toFixed(2)} ha — ${p.district || "Zimbabwe"})`;
+        }
+        document.getElementById("active-district-lbl").textContent = p.district || "Zimbabwe";
+
+        const score = p.agronomic_score != null ? p.agronomic_score : null;
+        document.getElementById("m-score").textContent = score != null ? `${score}/100` : "--";
+        document.getElementById("m-yield").textContent = p.predicted_yield_t_ha != null ? `${p.predicted_yield_t_ha} t/ha` : "--";
+        document.getElementById("m-tranche").textContent = p.unlocked_tranche != null ? `Tranche ${p.unlocked_tranche}` : "--";
+        document.getElementById("m-limit").textContent = p.credit_limit_usd != null ? `$${p.credit_limit_usd}` : "--";
+
+        const stageLbl = document.getElementById("m-stage-lbl");
+        const potLbl = document.getElementById("m-potential-lbl");
+        const t = p.unlocked_tranche || 0;
+        if (stageLbl) {
+            stageLbl.textContent =
+                t === 3 ? "Stage 3: Canopy Closure & Peak Yield (Max Tranche Unlocked)" :
+                t === 2 ? "Stage 2: Vegetative Growth & Top-Dressing" :
+                t === 1 ? "Stage 1: Germination & Starter Establishment" :
+                "Stage: Pending Telemetry";
+        }
+        if (ha > 0) {
+            document.getElementById("ladder-t1-amt").textContent = `$${(110 * ha).toFixed(0)}`;
+            document.getElementById("ladder-t2-amt").textContent = `$${(260 * ha).toFixed(0)}`;
+            document.getElementById("ladder-t3-amt").textContent = `$${(450 * ha).toFixed(0)}`;
+            if (potLbl) {
+                const maxUsd = 450 * ha;
+                const curUsd = p.credit_limit_usd != null ? p.credit_limit_usd : (110 * ha);
+                const nextGain = Math.max(0, maxUsd - curUsd);
+                potLbl.textContent = `Current Unlocked: $${curUsd.toFixed(0)} | Potential at Stage 3: $${maxUsd.toFixed(0)} (+$${nextGain.toFixed(0)} upside)`;
+            }
+        }
+        [1, 2, 3].forEach(n => {
+            const box = document.getElementById(`ladder-t${n}`);
+            if (box) box.style.borderColor = t >= n ? "#10b981" : "rgba(148,163,184,0.2)";
+        });
+        const disbEl = document.getElementById("m-disbursed-lbl");
+        if (disbEl) {
+            const disb = p.disbursed_usd != null ? p.disbursed_usd : 0;
+            const avail = p.credit_limit_usd != null ? Math.max(0, p.credit_limit_usd - disb).toFixed(2) : "--";
+            disbEl.textContent = `Disbursed: $${Number(disb).toFixed(2)} | Available: $${avail}`;
+        }
+        if (!p.is_cadastre_only && Number.isInteger(Number(p.parcel_id))) {
+            refreshParcelHistory(p.parcel_id);
+        } else {
+            const svg = document.getElementById("parcel-trend-svg");
+            if (svg) svg.innerHTML = `<text x="160" y="48" fill="#64748b" font-size="11" text-anchor="middle">Ingest telemetry to plot NDVI &amp; VCI trend</text>`;
+        }
+
+        document.getElementById("active-score-bar").style.width = score != null ? `${score}%` : "0%";
+        document.getElementById("active-score-pill").textContent = score != null ? `Score ${score}/100` : "Awaiting Telemetry";
+        document.getElementById("idx-score-val").textContent = score != null ? `${score}` : "--";
+        document.getElementById("idx-yield-val").textContent = p.predicted_yield_t_ha != null ? `${p.predicted_yield_t_ha}` : "--";
+        document.getElementById("idx-tranche-val").textContent = p.unlocked_tranche != null ? `T${p.unlocked_tranche}` : "--";
+
+        if (fitMap && p.geometry) {
+            const bounds = L.geoJSON(p.geometry).getBounds();
+            map.fitBounds(bounds, { padding: [50, 50] });
+            const c = bounds.getCenter();
+            fetchLiveWeather(c.lat, c.lng, `${p.parcel_name} (${p.district})`);
+        }
+        if (!p.is_cadastre_only) {
+            refreshParcels();
+        }
+    }
+
+    function wireForms() {
+        document.getElementById("btn-api-cfg").addEventListener("click", () => {
+            const next = window.prompt("Enter AgriShield FastAPI Backend URL:", getApiBase());
+            if (next !== null) {
+                if (next.trim()) localStorage.setItem("agrishield_api_base", next.trim());
+                else localStorage.removeItem("agrishield_api_base");
+                window.location.reload();
+            }
+        });
+
+        document.getElementById("farmer-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            try {
+                await apiFetch("/api/agrishield/farmers", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        full_name: document.getElementById("f-name").value,
+                        national_id: document.getElementById("f-nid").value,
+                        ecocash_msisdn: document.getElementById("f-msisdn").value,
+                        title_deed_ref: document.getElementById("f-deed").value,
+                        district: document.getElementById("f-dist").value
+                    })
+                });
+                e.target.reset();
+                await refreshFarmers();
+                await refreshHealth();
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+
+        document.getElementById("parcel-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!drawnGeoJSON) {
+                alert("Draw the farm polygon on the map or upload an AOI first.");
+                return;
+            }
+            try {
+                const res = await apiFetch("/api/agrishield/parcels", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        farmer_id: document.getElementById("p-farmer").value,
+                        parcel_name: document.getElementById("p-name").value,
+                        crop_type: document.getElementById("p-crop").value,
+                        declared_hectares: parseFloat(document.getElementById("p-ha").value),
+                        geojson_polygon: drawnGeoJSON
+                    })
+                });
+                drawnItems.clearLayers();
+                drawnGeoJSON = null;
+                document.getElementById("p-geom-status").value = "Draw polygon on map or upload AOI";
+                e.target.reset();
+                selectedParcelId = res.parcel.parcel_id;
+                await refreshParcels();
+                await refreshHealth();
+                openPanel("credit");
+            } catch (err) {
+                alert(err.message);
+            }
+        });
+
+        document.getElementById("telemetry-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!selectedParcelId) {
+                alert("Select a parcel first.");
+                return;
+            }
+            const ndvi = parseFloat(document.getElementById("t-ndvi").value);
+            const ndre = parseFloat(document.getElementById("t-ndre").value);
+            const ndwi = parseFloat(document.getElementById("t-ndwi").value);
+            const vci = parseFloat(document.getElementById("t-vci").value);
 
             try {
-                // Using standard Leaflet TileLayer for massive performance boost
-                // Only loads tiles for the current screen
-                driveRasterLayer = L.tileLayer(tileUrl, {
-                    opacity: 0.8,
-                    maxZoom: 24,
-                    maxNativeZoom: 18, // Backend reprojects on the fly
-                    attribution: `Local Drive Index: ${filename}`
+                const res = await apiFetch("/api/agrishield/telemetry", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ parcel_id: selectedParcelId, ndvi, ndre, ndwi, vci })
                 });
-                
-                driveRasterLayer.addTo(map);
-                
-                // Optionally center the map if it's a new layer
-                // (Since we don't have bounds in the tile URL, we rely on the user knowing the area 
-                // or we can add a bounds endpoint later if needed)
-                console.log("Tiled layer added:", tileUrl);
-            } catch (error) {
-                console.error("Tiled rendering failed:", error);
-                alert("Failed to load the tiled map from backend.");
+                document.getElementById("idx-ndvi-val").textContent = ndvi.toFixed(2);
+                document.getElementById("idx-ndre-val").textContent = ndre.toFixed(2);
+                document.getElementById("idx-ndwi-val").textContent = ndwi.toFixed(2);
+                document.getElementById("idx-vci-val").textContent = `${vci}%`;
+                lastTelemetry = { ndvi, ndre, ndwi, vci };
+
+                await refreshParcels();
+                await refreshPayouts();
+                await refreshHealth();
+                if (res.parametric_payout) {
+                    alert(`Parametric Drought Triggered! EcoCash Payout $${res.parametric_payout.payout_usd} (Ref: ${res.parametric_payout.ecocash_ref})`);
+                }
+                // Automatically ask CAIMEX to explain the analyzed field results
+                const caimexOut = document.getElementById("caimex-out");
+                try {
+                    const aiRes = await apiFetch("/api/agrishield/caimex-advise", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            parcel_id: selectedParcelId,
+                            question: "Explain these analyzed field results: biophysical crop health, predicted yield, unlocked credit tranche, and whether parametric drought protection was triggered."
+                        })
+                    });
+                    lastCaimexExplanation = `[${aiRes.model}] ${aiRes.response}`;
+                    if (caimexOut) caimexOut.textContent = lastCaimexExplanation;
+                } catch (aiErr) {
+                    if (caimexOut) caimexOut.textContent = `CAIMEX auto-explain pending: ${aiErr.message}`;
+                }
+            } catch (err) {
+                alert(err.message);
             }
         });
+
+        document.getElementById("drone-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            if (!selectedParcelId) {
+                alert("Select a parcel first.");
+                return;
+            }
+            const fileInput = document.getElementById("d-file");
+            if (!fileInput.files.length) return;
+            const fileObj = fileInput.files[0];
+            const out = document.getElementById("drone-result");
+            out.textContent = "Analyzing DJI M3 EXIF GPS & VARI/ExG...";
+            try {
+                const b64 = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(fileObj);
+                });
+                const res = await apiFetch("/api/agrishield/drone-inspect", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        parcel_id: selectedParcelId,
+                        filename: fileObj.name,
+                        image_base64: b64
+                    })
+                });
+                out.textContent =
+                    `Canopy Cover: ${res.metrics.canopy_cover_pct}% | VARI: ${res.metrics.vari_mean} | ExG: ${res.metrics.exg_mean}\n` +
+                    `GPS: ${res.metrics.gps_lat ?? "No EXIF"}, ${res.metrics.gps_lng ?? "No EXIF"} | Inside Parcel: ${res.within_parcel}`;
+            } catch (err) {
+                out.textContent = `Drone inspection error: ${err.message}`;
+            }
+        });
+
+        const caimexOverlay = document.getElementById("caimex-modal-overlay");
+        const caimexThread = document.getElementById("caimex-modal-thread");
+        const caimexBadge = document.getElementById("caimex-live-badge");
+
+        function buildCaimexContext() {
+            const p = selectedParcelObj || {};
+            const ha = Number(p.verified_hectares || p.area_ha || document.getElementById("p-ha")?.value || 0);
+            return {
+                parcel_name: p.parcel_name || document.getElementById("p-name")?.value || "Unselected Parcel",
+                crop_type: p.crop_type || document.getElementById("p-crop")?.value || "Tobacco",
+                verified_hectares: ha,
+                district: p.district || "Zimbabwe",
+                agronomic_score: p.agronomic_score ?? null,
+                predicted_yield_t_ha: p.predicted_yield_t_ha ?? null,
+                unlocked_tranche: p.unlocked_tranche ?? null,
+                credit_limit_usd: p.credit_limit_usd ?? (ha > 0 ? Number((110 * ha).toFixed(2)) : null),
+                latest_telemetry: lastTelemetry || null
+            };
+        }
+
+        function syncCaimexModalContext(ctx) {
+            const elName = document.getElementById("caimex-ctx-parcel");
+            const elMeta = document.getElementById("caimex-ctx-meta");
+            const elScore = document.getElementById("caimex-ctx-score");
+            const elTranche = document.getElementById("caimex-ctx-tranche");
+            const elVci = document.getElementById("caimex-ctx-vci");
+            if (elName) elName.textContent = `${ctx.parcel_name} (${ctx.crop_type})`;
+            if (elMeta) elMeta.textContent = `Area: ${ctx.verified_hectares ? ctx.verified_hectares.toFixed(2) + " ha" : "--"} | District: ${ctx.district}`;
+            if (elScore) elScore.textContent = ctx.agronomic_score != null ? `${ctx.agronomic_score}` : "--";
+            if (elTranche) elTranche.textContent = ctx.unlocked_tranche != null ? `T${ctx.unlocked_tranche}` : "--";
+            if (elVci) elVci.textContent = ctx.latest_telemetry?.vci != null ? `${ctx.latest_telemetry.vci}%` : "--";
+        }
+
+        function appendCaimexMsg(role, text) {
+            if (!caimexThread) return;
+            const div = document.createElement("div");
+            div.className = `caimex-msg ${role}`;
+            div.textContent = text;
+            caimexThread.appendChild(div);
+            caimexThread.scrollTop = caimexThread.scrollHeight;
+        }
+
+        function openCaimexModal() {
+            syncCaimexModalContext(buildCaimexContext());
+            if (caimexOverlay) caimexOverlay.classList.remove("hidden");
+        }
+
+        function closeCaimexModal() {
+            if (caimexOverlay) caimexOverlay.classList.add("hidden");
+        }
+
+        async function runLiveCaimexPrompt(question) {
+            const out = document.getElementById("caimex-out");
+            const ctx = buildCaimexContext();
+            openCaimexModal();
+            appendCaimexMsg("user", question);
+            if (caimexBadge) {
+                caimexBadge.style.background = "rgba(56,189,248,0.12)";
+                caimexBadge.style.borderColor = "rgba(56,189,248,0.3)";
+                caimexBadge.style.color = "#7dd3fc";
+                caimexBadge.textContent = "Calling live CAIMEX API...";
+            }
+            if (out) out.textContent = "Calling live CAIMEX API...";
+
+            try {
+                const res = await apiFetch("/api/agrishield/caimex-advise", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        parcel_id: selectedParcelId || null,
+                        question,
+                        parcel_context: ctx
+                    })
+                });
+                lastCaimexExplanation = `[LIVE CAIMEX: ${res.model}]\n${res.response}`;
+                if (out) out.textContent = lastCaimexExplanation;
+                if (caimexBadge) {
+                    caimexBadge.style.background = "rgba(16,185,129,0.12)";
+                    caimexBadge.style.borderColor = "rgba(16,185,129,0.35)";
+                    caimexBadge.style.color = "#34d399";
+                    caimexBadge.textContent = `LIVE CAIMEX VERIFIED • ${res.model}`;
+                }
+                appendCaimexMsg("ai", res.response);
+            } catch (err) {
+                const ha = ctx.verified_hectares || 0;
+                const t1Usd = (110 * ha).toFixed(2);
+                const t2Usd = (260 * ha).toFixed(2);
+                const t3Usd = (450 * ha).toFixed(2);
+                const scoreText = ctx.agronomic_score != null ? `${ctx.agronomic_score}/100` : "Baseline Stage 1 (Awaiting live NDVI/VCI)";
+                const tranche = ctx.unlocked_tranche || 1;
+                const vciVal = ctx.latest_telemetry?.vci;
+                const droughtLine = vciVal != null && vciVal < 35
+                    ? `Parametric Drought Trigger ACTIVE (VCI ${vciVal}% < 35%): EcoCash indemnity payout armed.`
+                    : `Parametric Drought Guard Armed: Automatic EcoCash payout triggers if Sentinel-2 VCI drops below 35%.`;
+
+                const diag =
+                    `Parcel: ${ctx.parcel_name} (${ctx.crop_type}, ${ha.toFixed(2)} ha — ${ctx.district})\n` +
+                    `Credit Score & Stage: ${scoreText} | Active Tranche: T${tranche}\n` +
+                    `Progressive EcoCash Ladder:\n` +
+                    `  - Stage 1 (Starter Establishment, $110/ha): $${t1Usd} unlocked\n` +
+                    `  - Stage 2 (Vegetative Top-Dressing, $260/ha at Score 58+): $${t2Usd} potential\n` +
+                    `  - Stage 3 (Canopy Closure Peak, $450/ha at Score 78+): $${t3Usd} max potential\n` +
+                    `${droughtLine}`;
+
+                lastCaimexExplanation = `[CAIMEX Local Diagnostic]\n${diag}`;
+                if (out) out.textContent = lastCaimexExplanation;
+                if (caimexBadge) {
+                    caimexBadge.style.background = "rgba(16,185,129,0.12)";
+                    caimexBadge.style.borderColor = "rgba(16,185,129,0.35)";
+                    caimexBadge.style.color = "#34d399";
+                    caimexBadge.textContent = "CAIMEX • Local Agronomic Diagnostic";
+                }
+                appendCaimexMsg("ai", diag);
+            }
+        }
+
+        document.getElementById("caimex-form").addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const question = document.getElementById("c-q").value.trim();
+            if (!question) return;
+            await runLiveCaimexPrompt(question);
+        });
+
+        const caimexModalForm = document.getElementById("caimex-modal-form");
+        if (caimexModalForm) {
+            caimexModalForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const inp = document.getElementById("caimex-modal-input");
+                const q = inp?.value.trim();
+                if (!q) return;
+                inp.value = "";
+                await runLiveCaimexPrompt(q);
+            });
+        }
+
+        document.querySelectorAll(".caimex-chip-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const q = btn.getAttribute("data-prompt");
+                if (q) runLiveCaimexPrompt(q);
+            });
+        });
+
+        const closeCaimexBtn = document.getElementById("btn-close-caimex-modal");
+        if (closeCaimexBtn) closeCaimexBtn.addEventListener("click", closeCaimexModal);
+        const cancelCaimexBtn = document.getElementById("btn-cancel-caimex-modal");
+        if (cancelCaimexBtn) cancelCaimexBtn.addEventListener("click", closeCaimexModal);
+        if (caimexOverlay) {
+            caimexOverlay.addEventListener("click", (e) => {
+                if (e.target === caimexOverlay) closeCaimexModal();
+            });
+        }
+
+        const copyCaimexBtn = document.getElementById("btn-caimex-copy");
+        if (copyCaimexBtn) {
+            copyCaimexBtn.addEventListener("click", async () => {
+                if (!lastCaimexExplanation) return;
+                try {
+                    await navigator.clipboard.writeText(lastCaimexExplanation);
+                    copyCaimexBtn.textContent = "Copied!";
+                    setTimeout(() => { copyCaimexBtn.textContent = "Copy CAIMEX Audit"; }, 1800);
+                } catch (e) {}
+            });
+        }
+
+        const pdfCaimexBtn = document.getElementById("btn-caimex-pdf");
+        if (pdfCaimexBtn) {
+            pdfCaimexBtn.addEventListener("click", () => {
+                const target = selectedParcelObj || (drawnGeoJSON ? {
+                    parcel_name: document.getElementById("p-name").value || "Selected Farm Parcel",
+                    crop_type: document.getElementById("p-crop").value || "Tobacco",
+                    verified_hectares: document.getElementById("p-ha").value || "--",
+                    geometry: drawnGeoJSON
+                } : null);
+                if (!target) {
+                    alert("Select a monitored farm parcel or boundary on the map first.");
+                    return;
+                }
+                window.AgriShieldReport.downloadPDF(target, lastTelemetry, lastCaimexExplanation);
+            });
+        }
+
+        const searchInput = document.getElementById("search-input");
+        if (searchInput) {
+            searchInput.addEventListener("keydown", async (e) => {
+                if (e.key === "Enter") {
+                    e.preventDefault();
+                    const q = searchInput.value.trim();
+                    await refreshLandBoundaries(q, true);
+                    await refreshZimFarms(q, true);
+                }
+            });
+        }
+
+        document.querySelectorAll("#crop-filter-strip .filter-chip").forEach(chip => {
+            chip.addEventListener("click", () => {
+                document.querySelectorAll("#crop-filter-strip .filter-chip").forEach(c => c.classList.remove("active"));
+                chip.classList.add("active");
+                activeCropFilter = chip.getAttribute("data-crop") || "ALL";
+                refreshParcels();
+            });
+        });
+
+        const pdfBtn = document.getElementById("btn-download-arcgis-pdf");
+        if (pdfBtn) {
+            pdfBtn.addEventListener("click", () => {
+                const target = selectedParcelObj || (drawnGeoJSON ? {
+                    parcel_name: document.getElementById("p-name").value || "Selected Farm Parcel",
+                    crop_type: document.getElementById("p-crop").value || "Tobacco",
+                    verified_hectares: document.getElementById("p-ha").value || "--",
+                    geometry: drawnGeoJSON
+                } : null);
+                if (!target) {
+                    alert("Select a monitored farm parcel or boundary on the map first.");
+                    return;
+                }
+                window.AgriShieldReport.downloadPDF(target, lastTelemetry, lastCaimexExplanation);
+            });
+        }
+
+        const caimexPdfBtn = document.getElementById("btn-caimex-pdf");
+        if (caimexPdfBtn) {
+            caimexPdfBtn.addEventListener("click", () => {
+                const target = selectedParcelObj || (drawnGeoJSON ? {
+                    parcel_name: document.getElementById("p-name").value || "Selected Farm Parcel",
+                    crop_type: document.getElementById("p-crop").value || "Tobacco",
+                    verified_hectares: document.getElementById("p-ha").value || "--",
+                    geometry: drawnGeoJSON
+                } : null);
+                if (!target) {
+                    alert("Select a monitored farm parcel or boundary on the map first.");
+                    return;
+                }
+                window.AgriShieldReport.downloadPDF(target, lastTelemetry, lastCaimexExplanation);
+            });
+        }
+
+        const emailBtn = document.getElementById("btn-share-email-report");
+        if (emailBtn) {
+            emailBtn.addEventListener("click", () => {
+                const target = selectedParcelObj || (drawnGeoJSON ? {
+                    parcel_name: document.getElementById("p-name").value || "Selected Farm Parcel",
+                    crop_type: document.getElementById("p-crop").value || "Tobacco",
+                    verified_hectares: document.getElementById("p-ha").value || "--",
+                    geometry: drawnGeoJSON
+                } : null);
+                if (!target) {
+                    alert("Select a monitored farm parcel or boundary on the map first.");
+                    return;
+                }
+                window.AgriShieldReport.shareEmail(target, lastTelemetry, apiFetch);
+            });
+        }
+
+        const modalOverlay = document.getElementById("ecocash-modal-overlay");
+        const receiptEl = document.getElementById("disburse-receipt");
+
+        function syncDisburseModal(p) {
+            if (!p) return;
+            const ha = Number(p.verified_hectares || 0);
+            const limitUsd = p.credit_limit_usd != null ? Number(p.credit_limit_usd) : (110 * ha);
+            const disbUsd = Number(p.disbursed_usd || 0);
+            const availUsd = Math.max(0, limitUsd - disbUsd);
+            const t = p.unlocked_tranche || 0;
+            const stageText =
+                t === 3 ? "Stage 3: Canopy Closure & Peak Yield ($450/ha)" :
+                t === 2 ? "Stage 2: Vegetative Growth & Top-Dressing ($260/ha)" :
+                t === 1 ? "Stage 1: Germination & Starter Establishment ($110/ha)" :
+                "Stage: Pending Telemetry";
+
+            document.getElementById("modal-recipient-info").innerHTML =
+                `<strong>Parcel:</strong> ${p.parcel_name || p.parcel_id} (${p.crop_type || "Crop"}, ${ha.toFixed(2)} ha)<br>` +
+                `<strong>Farmer:</strong> ${p.farmer_name || "Registered Farmer"} | <strong>EcoCash:</strong> ${p.ecocash_msisdn || "On file"}`;
+            document.getElementById("modal-parcel-name").textContent = `${p.parcel_name || p.parcel_id} (${p.crop_type || "Crop"})`;
+            document.getElementById("modal-stage-name").textContent = stageText;
+            document.getElementById("modal-score-tranche").textContent =
+                `Credit Score: ${p.agronomic_score != null ? p.agronomic_score + "/100" : "--"} | Tranche: ${t ? "T" + t : "--"}`;
+            document.getElementById("modal-limit-val").textContent = `$${limitUsd.toFixed(2)}`;
+            document.getElementById("modal-disbursed-val").textContent = `$${disbUsd.toFixed(2)}`;
+            document.getElementById("modal-avail-val").textContent = `$${availUsd.toFixed(2)}`;
+            const maxUsd = 450 * ha;
+            const upside = Math.max(0, maxUsd - limitUsd);
+            document.getElementById("modal-stage3-upside").textContent =
+                `Stage 3 Peak Potential ($450/ha): $${maxUsd.toFixed(2)} (+$${upside.toFixed(2)} remaining upside)`;
+        }
+
+        function openDisburseModal() {
+            if (!selectedParcelId || !selectedParcelObj) {
+                alert("Select a registered parcel first.");
+                return;
+            }
+            if (receiptEl) {
+                receiptEl.classList.add("hidden");
+                receiptEl.classList.remove("error");
+                receiptEl.textContent = "";
+            }
+            syncDisburseModal(selectedParcelObj);
+            if (modalOverlay) modalOverlay.classList.remove("hidden");
+            if (window.lucide) lucide.createIcons();
+        }
+
+        function closeDisburseModal() {
+            if (modalOverlay) modalOverlay.classList.add("hidden");
+        }
+
+        const openDisbBtn = document.getElementById("btn-open-disburse-modal");
+        if (openDisbBtn) openDisbBtn.addEventListener("click", openDisburseModal);
+
+        const closeDisbBtn = document.getElementById("btn-close-disburse-modal");
+        if (closeDisbBtn) closeDisbBtn.addEventListener("click", closeDisburseModal);
+
+        const cancelDisbBtn = document.getElementById("btn-cancel-disburse-modal");
+        if (cancelDisbBtn) cancelDisbBtn.addEventListener("click", closeDisburseModal);
+
+        if (modalOverlay) {
+            modalOverlay.addEventListener("click", (e) => {
+                if (e.target === modalOverlay) closeDisburseModal();
+            });
+        }
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && modalOverlay && !modalOverlay.classList.contains("hidden")) {
+                closeDisburseModal();
+            }
+        });
+
+        document.querySelectorAll(".ecocash-preset-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                if (!selectedParcelObj) return;
+                const pct = parseFloat(btn.getAttribute("data-pct") || "1");
+                const ha = Number(selectedParcelObj.verified_hectares || 0);
+                const limitUsd = selectedParcelObj.credit_limit_usd != null ? Number(selectedParcelObj.credit_limit_usd) : (110 * ha);
+                const disbUsd = Number(selectedParcelObj.disbursed_usd || 0);
+                const availUsd = Math.max(0, limitUsd - disbUsd);
+                const amtInput = document.getElementById("d-amount");
+                if (amtInput) amtInput.value = (availUsd * pct).toFixed(2);
+            });
+        });
+
+        const disbForm = document.getElementById("disburse-form");
+        if (disbForm) {
+            disbForm.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                if (!selectedParcelId) {
+                    alert("Select a registered parcel first.");
+                    return;
+                }
+                try {
+                    const amt = parseFloat(document.getElementById("d-amount").value);
+                    const res = await apiFetch("/api/agrishield/disburse", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ parcel_id: selectedParcelId, amount_usd: amt })
+                    });
+                    e.target.reset();
+                    if (selectedParcelObj) {
+                        selectedParcelObj.disbursed_usd = res.total_disbursed_usd != null
+                            ? res.total_disbursed_usd
+                            : Number(selectedParcelObj.disbursed_usd || 0) + Number(res.disbursed_now_usd || amt);
+                        syncDisburseModal(selectedParcelObj);
+                    }
+                    await refreshParcels();
+                    if (receiptEl) {
+                        receiptEl.classList.remove("hidden", "error");
+                        receiptEl.innerHTML =
+                            `<strong>EcoCash Tranche ${res.unlocked_tranche} Disbursed</strong><br>` +
+                            `Amount: $${Number(res.disbursed_now_usd).toFixed(2)} | MSISDN: ${res.ecocash_msisdn}<br>` +
+                            `Reference: <code>${res.ecocash_ref}</code>`;
+                    }
+                } catch (err) {
+                    if (receiptEl) {
+                        receiptEl.classList.remove("hidden");
+                        receiptEl.classList.add("error");
+                        receiptEl.textContent = err.message;
+                    } else {
+                        alert(err.message);
+                    }
+                }
+            });
+        }
     }
 
-    // Call API on Load
-    fetchLiveWeather();
+    async function refreshLandBoundaries(query = "", flyToFirst = false) {
+        if (!landBoundariesLayer) return;
+        landBoundariesLayer.clearLayers();
+        let items = [];
+        try {
+            const qs = query ? `?q=${encodeURIComponent(query)}` : "";
+            const res = await apiFetch(`/api/agrishield/land-parcels${qs}`);
+            items = res.land_parcels || [];
+        } catch (e) {
+            let fc = window.AGRISHIELD_MASTER_PARCELS || null;
+            if (!fc) {
+                try {
+                    const fRes = await fetch("data/land_parcels_master.geojson");
+                    if (fRes.ok) fc = await fRes.json();
+                } catch (err2) {}
+            }
+            if (fc) {
+                items = (fc.features || [])
+                    .filter(f => !query || JSON.stringify(f.properties).toLowerCase().includes(query.toLowerCase()))
+                    .map(f => ({
+                        parcel_uid: f.properties.PARCEL_UID,
+                        grid_ref: f.properties.GRID_REF,
+                        area_ha: f.properties.AREA_HA,
+                        perim_m: f.properties.PERIM_M,
+                        season: f.properties.SEASON,
+                        crop_type: f.properties.CROP_TYPE,
+                        status: f.properties.STATUS,
+                        geometry: f.geometry
+                    }));
+            }
+        }
 
-});
+        const canvasRenderer = L.canvas({ padding: 0.5, pane: "farmBoundariesPane" });
+        const layers = [];
+        items.forEach(lp => {
+            if (!lp.geometry) return;
+            const lyr = L.geoJSON(lp.geometry, {
+                pane: "farmBoundariesPane",
+                renderer: canvasRenderer,
+                style: { color: "#fbbf24", weight: 2.2, fillOpacity: 0.24 }
+            }).addTo(landBoundariesLayer);
+            lyr.bindPopup(
+                `<strong>${lp.parcel_uid}</strong><br>` +
+                `Grid: ${lp.grid_ref || "-"} | Area: ${lp.area_ha ?? "-"} ha<br>` +
+                `Crop: ${lp.crop_type || "PENDING"} | Status: ${lp.status || "REGISTERED"}`
+            );
+            lyr.on("click", () => {
+                drawnGeoJSON = lp.geometry;
+                const ha = Number(lp.area_ha || 0);
+                const crop = (lp.crop_type && lp.crop_type !== "PENDING") ? lp.crop_type : "Tobacco";
+                document.getElementById("p-name").value = lp.parcel_uid;
+                if (ha) document.getElementById("p-ha").value = ha;
+                document.getElementById("p-crop").value = crop;
+                document.getElementById("p-geom-status").value = `Selected ${lp.parcel_uid} (${ha} ha)`;
+                selectParcel({
+                    parcel_id: lp.parcel_uid,
+                    parcel_name: lp.parcel_uid,
+                    farmer_name: "Master Cadastre Parcel",
+                    crop_type: crop,
+                    verified_hectares: ha,
+                    boundary_ratio: 1.0,
+                    district: lp.grid_ref || "Zimbabwe",
+                    unlocked_tranche: 1,
+                    credit_limit_usd: Number((110 * ha).toFixed(2)),
+                    disbursed_usd: 0,
+                    geometry: lp.geometry,
+                    is_cadastre_only: true
+                }, false);
+                map.fitBounds(lyr.getBounds(), { padding: [50, 50] });
+            });
+            layers.push(lyr);
+        });
+
+        const countEl = document.getElementById("master-parcel-count");
+        if (countEl) countEl.textContent = String(layers.length);
+        const stripEl = document.getElementById("strip-status");
+        if (stripEl) stripEl.textContent = `${layers.length} LAND PARCELS LOADED`;
+
+        if (flyToFirst && layers.length > 0) {
+            if (query) {
+                map.fitBounds(layers[0].getBounds(), { padding: [50, 50] });
+                layers[0].openPopup();
+            } else {
+                map.fitBounds(landBoundariesLayer.getBounds(), { padding: [30, 30] });
+            }
+        }
+    }
+
+    async function refreshZimFarms(query = "", flyToFirst = false) {
+        if (!zimFarmsLayer) return;
+        zimFarmsLayer.clearLayers();
+        let items = [];
+        try {
+            const qs = query ? `?q=${encodeURIComponent(query)}&limit=5000` : "?limit=20000";
+            const res = await apiFetch(`/api/agrishield/zimbabwe-farms${qs}`);
+            items = res.zimbabwe_farms || [];
+        } catch (e) {
+            let zfc = window.AGRISHIELD_ZIM_FARMS || null;
+            if (!zfc) {
+                try {
+                    const zRes = await fetch("data/zimbabwe_farms_national.geojson");
+                    if (zRes.ok) zfc = await zRes.json();
+                } catch (err2) {}
+            }
+            if (zfc) {
+                items = (zfc.features || [])
+                    .filter(f => !query || JSON.stringify(f.properties).toLowerCase().includes(query.toLowerCase()))
+                    .map(f => ({
+                        row_id: f.properties.ROW_ID,
+                        farm_name: f.properties.NAME,
+                        name_cfu: f.properties.NAME_CFU,
+                        map_sheet: f.properties.MAP_SHEET,
+                        province: f.properties.PROVINCE,
+                        district: f.properties.DISTRICT,
+                        status: f.properties.STATUS,
+                        area_ha: f.properties.AREA_HA,
+                        geometry: f.geometry
+                    }));
+            }
+        }
+
+        const canvasRenderer = L.canvas({ padding: 0.5, pane: "zimFarmsPane" });
+        const fc = {
+            type: "FeatureCollection",
+            features: items.filter(f => f.geometry).map(f => ({
+                type: "Feature",
+                properties: f,
+                geometry: f.geometry
+            }))
+        };
+
+        const bulkLayer = L.geoJSON(fc, {
+            pane: "zimFarmsPane",
+            renderer: canvasRenderer,
+            style: { color: "#38bdf8", weight: 1, fillOpacity: 0.08 },
+            onEachFeature: (feature, layer) => {
+                const p = feature.properties;
+                const title = p.farm_name || p.name_cfu || `Farm #${p.row_id}`;
+                layer.bindPopup(
+                    `<strong>${title}</strong><br>` +
+                    `District: ${p.district || "-"} | Province: ${p.province || "-"}<br>` +
+                    `Map Sheet: ${p.map_sheet || "-"} | Area: ${p.area_ha ?? "-"} ha`
+                );
+                layer.on("click", () => {
+                    drawnGeoJSON = feature.geometry;
+                    const ha = Number(p.area_ha || 0);
+                    document.getElementById("p-name").value = title;
+                    if (ha) document.getElementById("p-ha").value = ha.toFixed(2);
+                    document.getElementById("p-geom-status").value = `Selected ${title} (${p.district || "ZW"})`;
+                    selectParcel({
+                        parcel_id: `ZIM-${p.row_id || title}`,
+                        parcel_name: title,
+                        farmer_name: p.name_cfu || "National Farm Cadastre",
+                        crop_type: document.getElementById("p-crop")?.value || "Maize",
+                        verified_hectares: ha,
+                        boundary_ratio: 1.0,
+                        district: p.district || p.province || "Zimbabwe",
+                        unlocked_tranche: 1,
+                        credit_limit_usd: Number((110 * ha).toFixed(2)),
+                        disbursed_usd: 0,
+                        geometry: feature.geometry,
+                        is_cadastre_only: true
+                    }, false);
+                    map.fitBounds(layer.getBounds(), { padding: [50, 50] });
+                });
+            }
+        }).addTo(zimFarmsLayer);
+
+        const zCountEl = document.getElementById("zim-farms-count");
+        if (zCountEl) zCountEl.textContent = String(items.length);
+
+        if (flyToFirst && query && items.length > 0) {
+            const firstBounds = bulkLayer.getBounds();
+            if (firstBounds.isValid()) map.fitBounds(firstBounds, { padding: [40, 40] });
+        }
+    }
+
+    async function refreshParcelHistory(parcelId) {
+        const svg = document.getElementById("parcel-trend-svg");
+        const auditBox = document.getElementById("caimex-audit-list");
+        try {
+            const data = await apiFetch(`/api/agrishield/parcel-history/${parcelId}`);
+            const obs = data.observations || [];
+            if (svg) {
+                if (!obs.length) {
+                    svg.innerHTML = `<text x="160" y="48" fill="#64748b" font-size="11" text-anchor="middle">Ingest telemetry to plot NDVI &amp; VCI trend</text>`;
+                } else {
+                    const n = obs.length;
+                    const xStep = n > 1 ? 290 / (n - 1) : 0;
+                    const ndviPts = obs.map((o, i) => `${15 + i * xStep},${80 - Math.max(0, Math.min(1, o.ndvi)) * 65}`).join(" ");
+                    const vciPts = obs.map((o, i) => `${15 + i * xStep},${80 - Math.max(0, Math.min(100, o.vci)) * 0.65}`).join(" ");
+                    svg.innerHTML =
+                        `<polyline fill="none" stroke="#10b981" stroke-width="2" points="${ndviPts}" />` +
+                        `<polyline fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="4 2" points="${vciPts}" />`;
+                }
+            }
+            if (auditBox) {
+                const logs = data.caimex_logs || [];
+                auditBox.textContent = logs.length
+                    ? logs.map(l => `${l.created_at.slice(0, 19)} | ${l.model_name} | ${l.safety_status}`).join("\n")
+                    : "No CAIMEX prompt audits recorded for this parcel yet.";
+            }
+        } catch (e) {}
+    }
+
+    function loadAdminBoundaries() {
+        const canvasRenderer = L.canvas({ padding: 0.5, pane: "adminPane" });
+
+        if (window.AGRISHIELD_ZIM_BOUNDARY && zimBoundaryLayer) {
+            L.geoJSON(window.AGRISHIELD_ZIM_BOUNDARY, {
+                pane: "adminPane",
+                renderer: canvasRenderer,
+                style: { color: "#ffffff", weight: 2.8, fillOpacity: 0.0, interactive: false }
+            }).addTo(zimBoundaryLayer);
+        }
+        if (window.AGRISHIELD_ZIM_PROVINCES && zimProvincesLayer) {
+            L.geoJSON(window.AGRISHIELD_ZIM_PROVINCES, {
+                pane: "adminPane",
+                renderer: canvasRenderer,
+                style: { color: "#a78bfa", weight: 2, dashArray: "6 4", fillOpacity: 0.03 },
+                onEachFeature: (f, l) => {
+                    const p = f.properties || {};
+                    l.bindPopup(`<strong>${p.NAME || p.PROVINCE} Province</strong><br>Area: ${p.AREA_SQKM ? Number(p.AREA_SQKM).toLocaleString() : "-"} km²`);
+                }
+            }).addTo(zimProvincesLayer);
+        }
+        if (window.AGRISHIELD_ZIM_DISTRICTS && zimDistrictsLayer) {
+            L.geoJSON(window.AGRISHIELD_ZIM_DISTRICTS, {
+                pane: "adminPane",
+                renderer: canvasRenderer,
+                style: { color: "#94a3b8", weight: 1.4, dashArray: "3 3", fillOpacity: 0.02 },
+                onEachFeature: (f, l) => {
+                    const p = f.properties || {};
+                    l.bindPopup(`<strong>${p.NAME || p.DISTRICT} District</strong><br>Province: ${p.PROVINCE || "-"}`);
+                }
+            }).addTo(zimDistrictsLayer);
+        }
+        if (window.AGRISHIELD_ZIM_WARDS && zimWardsLayer) {
+            L.geoJSON(window.AGRISHIELD_ZIM_WARDS, {
+                pane: "adminPane",
+                renderer: canvasRenderer,
+                style: { color: "#34d399", weight: 0.9, fillOpacity: 0.02 },
+                onEachFeature: (f, l) => {
+                    const p = f.properties || {};
+                    l.bindPopup(`<strong>${p.NAME || p.WARD}</strong><br>District: ${p.DISTRICT || "-"} | Province: ${p.PROVINCE || "-"}`);
+                }
+            }).addTo(zimWardsLayer);
+        }
+    }
+
+    window.addEventListener("DOMContentLoaded", async () => {
+        initMap();
+        loadAdminBoundaries();
+        wireSidebarAndLayers();
+        wireForms();
+        await refreshHealth();
+        await refreshFarmers();
+        await refreshParcels();
+        await refreshLandBoundaries("", true);
+        await refreshZimFarms("", false);
+        await refreshPayouts();
+    });
+})();

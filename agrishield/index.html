@@ -1,94 +1,175 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Agri-Shield — GIS + Remote Sensing Parametric Insurance Dashboard for Zimbabwean Agriculture">
-    <title>Agri-Shield | Parametric Insurance Dashboard</title>
-    <link rel="icon" type="image/svg+xml" href="../favicons/favicon-agrishield.svg?v=20261129">
+    <meta name="description" content="AgriShield — Satellite Remote Sensing, Deep Yield Intelligence & Parametric EcoCash Underwriting">
+    <title>AgriShield | Satellite Remote Sensing, Deep Yield & Parametric Underwriting</title>
 
-    <!-- Google Fonts -->
+    <link rel="icon" type="image/svg+xml" href="favicons/favicon-agrishield.svg">
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Leaflet CSS -->
+    <!-- Leaflet & Draw CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.css" />
 
-    <!-- Lucide Icons -->
+    <!-- Lucide Icons & jsPDF -->
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
     <!-- File Parsing Libraries for AOI Upload -->
     <script src="https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://unpkg.com/shpjs@latest/dist/shp.js"></script>
 
-    <!-- GeoRaster for TIFF Support -->
-    <script src="https://unpkg.com/georaster"></script>
-    <script src="https://unpkg.com/georaster-layer-for-leaflet"></script>
-
-    <link rel="stylesheet" href="styles.css?v=20261101_mtn">
+    <link rel="stylesheet" href="styles.css?v=20261204">
+    <style>
+        .eco-bar {
+            background: rgba(6, 13, 23, 0.96);
+            border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+            padding: 6px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            z-index: 1005;
+            position: relative;
+        }
+        .eco-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            text-decoration: none;
+            color: #38bdf8;
+            font-weight: 700;
+            font-size: 11px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+        }
+        .eco-pills { display: flex; align-items: center; gap: 8px; }
+        .status-pill {
+            font-size: 10px;
+            font-weight: 700;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: rgba(16, 185, 129, 0.14);
+            color: #34d399;
+            border: 1px solid rgba(16, 185, 129, 0.35);
+        }
+        .status-pill.offline {
+            background: rgba(244, 63, 94, 0.14);
+            color: #fda4af;
+            border-color: rgba(244, 63, 94, 0.35);
+        }
+        .cfg-btn {
+            background: rgba(30, 41, 59, 0.9);
+            color: #e2e8f0;
+            border: 1px solid rgba(148, 163, 184, 0.28);
+            border-radius: 6px;
+            padding: 3px 9px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .agri-form-card {
+            background: rgba(15, 23, 42, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 10px;
+            padding: 12px;
+            margin-bottom: 12px;
+        }
+        .agri-form-card h4 {
+            font-size: 11.5px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #10b981;
+            margin-bottom: 8px;
+        }
+        .agri-field { margin-bottom: 8px; }
+        .agri-field label { display: block; font-size: 10.5px; color: #94a3b8; margin-bottom: 3px; }
+        .agri-field input, .agri-field select, .agri-field textarea {
+            width: 100%;
+            padding: 7px 9px;
+            border-radius: 6px;
+            background: #070f1c;
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            color: #f1f5f9;
+            font-size: 12px;
+            outline: none;
+        }
+        .agri-btn {
+            width: 100%;
+            padding: 8px 12px;
+            border: none;
+            border-radius: 7px;
+            background: linear-gradient(135deg, #10b981, #059669);
+            color: #022c22;
+            font-weight: 700;
+            font-size: 12px;
+            cursor: pointer;
+            margin-top: 4px;
+        }
+        .agri-btn.sky {
+            background: linear-gradient(135deg, #38bdf8, #0284c7);
+            color: #082f49;
+        }
+        .agri-log {
+            background: #050b14;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 8px;
+            padding: 10px;
+            font-size: 11.5px;
+            line-height: 1.5;
+            color: #cbd5e1;
+            white-space: pre-wrap;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+        .parcel-row {
+            padding: 9px 10px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.78);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            margin-bottom: 8px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .parcel-row.active {
+            border-color: #10b981;
+            background: rgba(16, 185, 129, 0.1);
+        }
+    </style>
 </head>
+
 <body>
     <!-- MTN-SPEC Ecosystem Return Bar -->
-    <div style="background: rgba(6, 17, 24, 0.95); border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; z-index: 9999; position: relative;">
-        <a href="https://mtnspec.co.zw" id="agri-home-link" title="Return to MTN-SPEC Corporate Website" style="display: flex; align-items: center; gap: 8px; text-decoration: none; color: #38bdf8; font-weight: 700; font-size: 11px; padding: 4px 10px; border-radius: 6px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.3);">
+    <div class="eco-bar">
+        <a href="https://mtnspec.co.zw" class="eco-back" title="Return to MTN-SPEC Corporate Website">
             <span>&larr; MTN-SPEC</span>
             <span style="color: #94a3b8; font-weight: 400; font-size: 10px;">mtnspec.co.zw</span>
         </a>
-        <div style="display: flex; align-items: center; gap: 8px;">
-            <span style="font-size: 10px; font-weight: 800; color: #10b981; background: rgba(16, 185, 129, 0.12); padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(16, 185, 129, 0.3);">
-                SOVEREIGN AGRITECH GDSS
-            </span>
-            <span style="font-size: 10px; color: #94a3b8;">Zimbabwe Crop Telemetry</span>
-        </div>
-    </div>
-
-    <!-- ===== LOGIN OVERLAY ===== -->
-    <div id="login-overlay" class="login-overlay">
-        <div class="login-card">
-            <div class="login-logo">🛡️</div>
-            <h1 class="login-title">Agri-Shield</h1>
-            <p class="login-subtitle">Parametric Insurance Platform</p>
-            
-            <div class="login-badge">
-                <i data-lucide="user-check" style="width:14px;height:14px"></i>
-                Authorized Admin Personnel Only
-            </div>
-
-            <div class="login-form">
-                <div class="input-group">
-                    <label>Admin Name</label>
-                    <input type="text" id="login-user" class="login-input" value="Takunda Nigel Mhandu" readonly>
-                </div>
-                <div class="input-group">
-                    <label>Password</label>
-                    <input type="password" id="login-pass" class="login-input" placeholder="Enter administrative password">
-                </div>
-                <div id="login-error" class="login-error">Incorrect password. Access denied.</div>
-                <button id="login-btn" class="login-btn">Secure Login</button>
-                <button type="button" id="btn-public-agri-explorer" style="width:100%; margin-top:10px; padding:10px 14px; border-radius:8px; border:1px solid rgba(16,185,129,0.4); background:rgba(16,185,129,0.12); color:#34d399; font-weight:700; font-size:12px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px;">
-                    Continue in Live Public Crop Explorer &rarr;
-                </button>
-            </div>
+        <div class="eco-pills">
+            <span id="db-pill" class="status-pill offline">Checking PostGIS...</span>
+            <span id="caimex-pill" class="status-pill offline">Checking CAIMEX...</span>
+            <button id="btn-api-cfg" class="cfg-btn" type="button">API Endpoint</button>
         </div>
     </div>
 
     <!-- ===== LEFT ICON SIDEBAR ===== -->
     <aside id="sidebar" class="sidebar">
         <div class="sidebar-logo" id="sidebar-logo">
-            <span class="logo-icon">🛡️</span>
+            <img src="agri_shield_logo.svg" alt="AgriShield" style="width:26px;height:26px;" />
             <span class="logo-text">AGRI</span>
         </div>
 
         <nav class="sidebar-nav">
-            <button class="nav-btn active" data-tooltip="Dashboard" data-panel="none" id="nav-dashboard">
-                <i data-lucide="layout-dashboard"></i>
-            </button>
-            <button class="nav-btn" data-tooltip="My Fields" data-panel="fields" id="nav-fields">
+            <button class="nav-btn active" data-tooltip="Fields &amp; Registration" data-panel="fields" id="nav-fields">
                 <i data-lucide="map-pin"></i>
             </button>
-            <button class="nav-btn" data-tooltip="Draw AOI" data-panel="none" id="nav-draw">
+            <button class="nav-btn" data-tooltip="Draw Farm Polygon" data-panel="none" id="nav-draw">
                 <i data-lucide="pentagon"></i>
             </button>
             <button class="nav-btn" data-tooltip="Satellite Layers" data-panel="layers" id="nav-layers">
@@ -97,42 +178,35 @@
 
             <div class="nav-divider"></div>
 
-            <button class="nav-btn" data-tooltip="Wallet & Payouts" data-panel="claims" id="nav-claims">
-                <i data-lucide="wallet"></i>
+            <button class="nav-btn" data-tooltip="Credit Score &amp; Tranches" data-panel="credit" id="nav-credit">
+                <i data-lucide="award"></i>
             </button>
-            <button class="nav-btn" data-tooltip="Weather Data" data-panel="weather" id="nav-weather">
-                <i data-lucide="cloud-rain"></i>
+            <button class="nav-btn" data-tooltip="DJI M3 Drone Calibration" data-panel="drone" id="nav-drone">
+                <i data-lucide="camera"></i>
             </button>
-            <button class="nav-btn" data-tooltip="Analytics" data-panel="analytics" id="nav-analytics">
-                <i data-lucide="bar-chart-3"></i>
-            </button>
-            <button class="nav-btn" data-tooltip="Reports" data-panel="none" id="nav-reports">
-                <i data-lucide="file-text"></i>
+            <button class="nav-btn" data-tooltip="CAIMEX AI Explainer" data-panel="caimex" id="nav-caimex">
+                <i data-lucide="cpu"></i>
             </button>
 
             <div class="nav-divider"></div>
 
-            <button class="nav-btn" data-tooltip="Notifications" data-panel="notifications" id="nav-notifications">
-                <i data-lucide="bell"></i>
-                <span class="notification-badge">3</span>
+            <button class="nav-btn" data-tooltip="Parametric Payouts" data-panel="claims" id="nav-claims">
+                <i data-lucide="wallet"></i>
             </button>
-            <button class="nav-btn" data-tooltip="Share" data-panel="none" id="nav-share">
-                <i data-lucide="share-2"></i>
+            <button class="nav-btn" data-tooltip="Live Climate Data" data-panel="weather" id="nav-weather">
+                <i data-lucide="cloud-rain"></i>
             </button>
-            <button class="nav-btn" data-tooltip="GEE Cloud Engine" data-panel="none" onclick="window.open('https://ee-mhandutakunda.projects.earthengine.app/view/agri-shield', '_blank')" style="color:#60a5fa">
-                <i data-lucide="cloud"></i>
-            </button>
-            <button class="nav-btn" data-tooltip="Irrigation Monitoring" data-panel="none" onclick="window.open('https://ee-mhandutakunda.projects.earthengine.app/view/agri-shield-irrigation', '_blank')" style="color:#38bdf8">
-                <i data-lucide="droplets"></i>
+            <button class="nav-btn" data-tooltip="Portfolio Analytics" data-panel="analytics" id="nav-analytics">
+                <i data-lucide="bar-chart-3"></i>
             </button>
         </nav>
 
         <div class="sidebar-bottom">
-            <button class="nav-btn" data-tooltip="Settings" data-panel="none" id="nav-settings">
-                <i data-lucide="settings"></i>
+            <button class="nav-btn" data-tooltip="GEE Crop Engine" data-panel="none" onclick="window.open('https://ee-mhandutakunda.projects.earthengine.app/view/agri-shield', '_blank')" style="color:#60a5fa">
+                <i data-lucide="cloud"></i>
             </button>
-            <button class="nav-btn" data-tooltip="Help" data-panel="none" id="nav-help">
-                <i data-lucide="help-circle"></i>
+            <button class="nav-btn" data-tooltip="Irrigation Monitor" data-panel="none" onclick="window.open('https://ee-mhandutakunda.projects.earthengine.app/view/agri-shield-irrigation', '_blank')" style="color:#38bdf8">
+                <i data-lucide="droplets"></i>
             </button>
         </div>
     </aside>
@@ -142,34 +216,27 @@
         <div class="topbar-left">
             <div class="search-box" id="search-box">
                 <i data-lucide="search" class="search-icon"></i>
-                <input type="text" placeholder="Search location, coordinates, field name..." id="search-input">
+                <input type="text" placeholder="Search district, parcel name, or coordinates..." id="search-input">
             </div>
-            <button class="aoi-btn" id="aoi-upload-btn">
+            <button class="aoi-btn" id="aoi-upload-btn" type="button">
                 <i data-lucide="upload" style="width:14px;height:14px"></i>
-                Upload Area of Interest (AOI)
+                Upload AOI (KML / SHP / GeoJSON)
             </button>
-            <input type="file" id="aoi-file-input" accept=".kml,.kmz,.shp,.zip" style="display: none;">
-            
-            <select id="drive-image-select" style="margin-left: 10px; background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 6px 12px; border-radius: 4px; font-size: 13px; outline: none; cursor: pointer;">
-                <option value="">🌍 Drive Overlay: None</option>
-            </select>
+            <input type="file" id="aoi-file-input" accept=".kml,.kmz,.shp,.zip,.geojson,.json" style="display: none;">
         </div>
         <div class="topbar-center">
             <div class="imagery-quota">
-                <span class="quota-label">Sentinel-2 Coverage</span>
+                <span class="quota-label">AgriShield GeoAI</span>
                 <div class="quota-bar">
-                    <div class="quota-fill" style="width: 72%"></div>
+                    <div class="quota-fill" id="active-score-bar" style="width: 0%"></div>
                 </div>
-                <span class="quota-value">72%</span>
+                <span class="quota-value" id="active-score-pill">No Parcel Selected</span>
             </div>
         </div>
         <div class="topbar-right">
             <div class="user-region">
                 <i data-lucide="map" style="width:14px;height:14px"></i>
-                <span>Matabeleland North, Zimbabwe</span>
-            </div>
-            <div class="user-avatar" id="user-avatar">
-                <span>MT</span>
+                <span id="active-district-lbl">Zimbabwe National Grid</span>
             </div>
         </div>
     </header>
@@ -180,429 +247,427 @@
 
         <!-- Map Controls Overlay -->
         <div class="map-controls" id="map-controls">
-            <button class="map-ctrl-btn" id="zoom-in" data-tooltip-left="Zoom In">
-                <i data-lucide="plus"></i>
-            </button>
-            <button class="map-ctrl-btn" id="zoom-out" data-tooltip-left="Zoom Out">
-                <i data-lucide="minus"></i>
-            </button>
+            <button class="map-ctrl-btn" id="zoom-in" data-tooltip-left="Zoom In" type="button"><i data-lucide="plus"></i></button>
+            <button class="map-ctrl-btn" id="zoom-out" data-tooltip-left="Zoom Out" type="button"><i data-lucide="minus"></i></button>
             <div class="map-ctrl-divider"></div>
-            <button class="map-ctrl-btn" id="locate-me" data-tooltip-left="My Location">
-                <i data-lucide="crosshair"></i>
-            </button>
-            <button class="map-ctrl-btn" id="fullscreen" data-tooltip-left="Fullscreen">
-                <i data-lucide="maximize-2"></i>
-            </button>
+            <button class="map-ctrl-btn" id="locate-me" data-tooltip-left="My Location" type="button"><i data-lucide="crosshair"></i></button>
+            <button class="map-ctrl-btn" id="fullscreen" data-tooltip-left="Fullscreen" type="button"><i data-lucide="maximize-2"></i></button>
         </div>
 
-        <!-- Map Info Overlay (bottom-left) -->
+        <!-- Map Info Overlay -->
         <div class="map-info" id="map-info">
-            <span id="coords">-18.3°S, 27.5°E</span>
+            <span id="coords">-19.0154°S, 29.1549°E</span>
             <span class="separator">|</span>
-            <span id="zoom-level">Zoom: 10</span>
+            <span id="zoom-level">Zoom: 6</span>
             <span class="separator">|</span>
-            <span id="scale">50 km</span>
+            <span>WGS84 / PostGIS</span>
         </div>
 
         <!-- Active Index Badge -->
         <div class="active-index-badge" id="active-index-badge">
             <div class="index-color-swatch" style="background: linear-gradient(90deg, #d73027, #fee08b, #1a9850)"></div>
-            <span>NDVI</span>
-            <span class="index-range">-1.0 — 1.0</span>
+            <span id="active-layer-name">NDVI</span>
+            <span class="index-range" id="active-layer-range">-1.0 — 1.0</span>
         </div>
     </main>
 
-    <!-- ===== RIGHT PANEL ===== -->
+    <!-- ===== RIGHT SLIDE-OVER PANEL ===== -->
     <aside id="right-panel" class="right-panel">
         <div class="panel-header">
-            <h2 id="panel-title">INSURED FIELDS</h2>
-            <button class="panel-close" id="panel-close">
+            <h2 id="panel-title">FIELDS &amp; REGISTRATION</h2>
+            <button class="panel-close" id="panel-close" type="button">
                 <i data-lucide="chevron-right"></i>
             </button>
         </div>
 
-        <!-- Fields Panel Content -->
+        <!-- TAB 1: FIELDS & REGISTRATION -->
         <div class="panel-content" id="panel-fields">
-            <div class="panel-filters">
-                <button class="filter-chip active" data-filter="all">All</button>
-                <button class="filter-chip" data-filter="active">Active</button>
-                <button class="filter-chip" data-filter="alert">Alert</button>
-                <button class="filter-chip" data-filter="triggered">Triggered</button>
+            <div class="agri-form-card">
+                <h4>Monitored Cash Crops (6 Active Crops)</h4>
+                <div id="crop-filter-strip" style="display:flex; flex-wrap:wrap; gap:6px;">
+                    <button type="button" class="filter-chip active" data-crop="ALL">All (6)</button>
+                    <button type="button" class="filter-chip" data-crop="Tobacco">Tobacco</button>
+                    <button type="button" class="filter-chip" data-crop="Maize">Maize</button>
+                    <button type="button" class="filter-chip" data-crop="Soybeans">Soybeans</button>
+                    <button type="button" class="filter-chip" data-crop="Wheat">Wheat</button>
+                    <button type="button" class="filter-chip" data-crop="Cotton">Cotton</button>
+                    <button type="button" class="filter-chip" data-crop="Groundnuts">Groundnuts</button>
+                </div>
             </div>
-            <!-- Dynamic fields go here -->
+
+            <div class="agri-form-card">
+                <h4>1. Register Title-Deed Farmer</h4>
+                <form id="farmer-form">
+                    <div class="agri-field"><label>Full Name</label><input id="f-name" required placeholder="Farmer full name" /></div>
+                    <div class="agri-field"><label>National ID</label><input id="f-nid" required placeholder="e.g. 63-2041982-F-24" /></div>
+                    <div class="agri-field"><label>EcoCash MSISDN</label><input id="f-msisdn" required placeholder="26377..." /></div>
+                    <div class="agri-field"><label>Title Deed Reference</label><input id="f-deed" required placeholder="Deed / Permit Ref" /></div>
+                    <div class="agri-field"><label>District</label><input id="f-dist" required placeholder="e.g. Mazowe / Zvishavane" /></div>
+                    <button type="submit" class="agri-btn">Register Farmer in PostGIS</button>
+                </form>
+            </div>
+
+            <div class="agri-form-card">
+                <h4>2. Verify &amp; Register Farm Polygon</h4>
+                <form id="parcel-form">
+                    <div class="agri-field">
+                        <label>Farmer</label>
+                        <select id="p-farmer" required><option value="">Select registered farmer...</option></select>
+                    </div>
+                    <div class="agri-field"><label>Parcel Name</label><input id="p-name" required placeholder="Block A / Plot 12" /></div>
+                    <div class="agri-field">
+                        <label>Cash Crop (6 Monitored)</label>
+                        <select id="p-crop" required>
+                            <option value="Tobacco">Tobacco (FCV / Shisha)</option>
+                            <option value="Maize">Maize</option>
+                            <option value="Soybeans">Soybeans</option>
+                            <option value="Wheat">Wheat</option>
+                            <option value="Cotton">Cotton</option>
+                            <option value="Groundnuts">Groundnuts</option>
+                        </select>
+                    </div>
+                    <div class="agri-field"><label>Declared Hectares</label><input id="p-ha" type="number" step="0.01" required placeholder="e.g. 5.0" /></div>
+                    <div class="agri-field"><label>Polygon Status</label><input id="p-geom-status" readonly value="Draw polygon on map or upload AOI" /></div>
+                    <button type="submit" class="agri-btn sky">Verify PostGIS Area &amp; Save</button>
+                </form>
+            </div>
+
+            <div class="agri-form-card">
+                <h4>Registered Parcels (PostGIS)</h4>
+                <div id="parcels-list" style="font-size:12px; color:#94a3b8;">Awaiting PostGIS connection...</div>
+            </div>
         </div>
 
-        <!-- Satellite Layers Panel Content (hidden by default) -->
+        <!-- TAB 2: BASEMAPS, GIS OVERLAYS & SATELLITE LAYERS -->
         <div class="panel-content hidden" id="panel-layers">
-            <div class="layers-tabs">
-                <button class="layer-tab active" data-tab="all">All</button>
-                <button class="layer-tab" data-tab="veg">Veg</button>
-                <button class="layer-tab" data-tab="water">Water</button>
-                <button class="layer-tab" data-tab="temp">Temp</button>
+            <div class="agri-form-card">
+                <h4>Basemap Layer</h4>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <button type="button" class="agri-btn basemap-btn active" data-basemap="satellite">Satellite</button>
+                    <button type="button" class="agri-btn sky basemap-btn" data-basemap="topo" style="opacity:0.75;">Topographic</button>
+                    <button type="button" class="agri-btn sky basemap-btn" data-basemap="osm" style="opacity:0.75;">OpenStreetMap</button>
+                    <button type="button" class="agri-btn sky basemap-btn" data-basemap="dark" style="opacity:0.75;">Dark GIS</button>
+                </div>
             </div>
-            
-            <div class="layers-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 16px; overflow-y: auto; max-height: calc(100vh - 160px); justify-items: center; align-content: start;">
-                <!-- NDVI -->
-                <div class="layer-card active" data-layer="ndvi" data-category="veg">
+            <div class="agri-form-card">
+                <h4>GIS Vector Overlays</h4>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-zim-boundary" checked />
+                    <span>Zimbabwe National Boundary</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-zim-provinces" />
+                    <span>Zimbabwe Provinces (10)</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-zim-districts" checked />
+                    <span>Zimbabwe Districts (91)</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-zim-wards" />
+                    <span>Zimbabwe Wards (1,961)</span>
+                </label>
+                <hr style="border:none;border-top:1px solid rgba(148,163,184,0.16);margin:8px 0;" />
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-master-parcels" checked />
+                    <span>Tobacco Farm Boundaries (<span id="master-parcel-count">0</span>)</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; margin-bottom:8px; cursor:pointer;">
+                    <input type="checkbox" id="toggle-zim-farms" checked />
+                    <span>Zimbabwe Land Parcels (<span id="zim-farms-count">0</span>)</span>
+                </label>
+                <label style="display:flex; align-items:center; gap:8px; font-size:12px; color:#e2e8f0; cursor:pointer;">
+                    <input type="checkbox" id="toggle-insured-parcels" checked />
+                    <span>Registered Insured Parcels</span>
+                </label>
+            </div>
+            <div class="layers-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; padding: 4px 0;">
+                <div class="layer-card active" data-layer="NDVI" data-range="-1.0 — 1.0">
                     <div class="layer-thumb ndvi-thumb"></div>
                     <span class="layer-name">NDVI</span>
-                    <span class="layer-desc">MODIS Vegetation</span>
+                    <span class="layer-desc">Canopy Vigor</span>
                 </div>
-                <!-- VCI -->
-                <div class="layer-card" data-layer="vci" data-category="veg">
-                    <div class="layer-thumb vci-thumb"></div>
-                    <span class="layer-name">VCI</span>
-                    <span class="layer-desc">Veg Condition</span>
-                </div>
-                <!-- VHI -->
-                <div class="layer-card" data-layer="vhi" data-category="veg">
-                    <div class="layer-thumb vhi-thumb"></div>
-                    <span class="layer-name">VHI</span>
-                    <span class="layer-desc">Veg Health</span>
-                </div>
-                <!-- EVI -->
-                <div class="layer-card" data-layer="evi" data-category="veg">
+                <div class="layer-card" data-layer="NDRE" data-range="-1.0 — 1.0">
                     <div class="layer-thumb evi-thumb"></div>
-                    <span class="layer-name">EVI</span>
-                    <span class="layer-desc">Enhanced Veg</span>
+                    <span class="layer-name">NDRE</span>
+                    <span class="layer-desc">Chlorophyll / N</span>
                 </div>
-                <!-- SMI -->
-                <div class="layer-card" data-layer="smi" data-category="water">
-                    <div class="layer-thumb smi-thumb"></div>
-                    <span class="layer-name">SMI</span>
-                    <span class="layer-desc">Soil Moisture</span>
-                </div>
-                <!-- NDWI -->
-                <div class="layer-card" data-layer="ndwi" data-category="water">
+                <div class="layer-card" data-layer="NDWI" data-range="-1.0 — 1.0">
                     <div class="layer-thumb ndwi-thumb"></div>
                     <span class="layer-name">NDWI</span>
-                    <span class="layer-desc">Water Index</span>
+                    <span class="layer-desc">Moisture Balance</span>
                 </div>
-                <!-- Rainfall -->
-                <div class="layer-card" data-layer="rainfall" data-category="water">
-                    <div class="layer-thumb rainfall-thumb"></div>
-                    <span class="layer-name">Rainfall</span>
-                    <span class="layer-desc">NASA Live GPM</span>
-                </div>
-                <!-- LST -->
-                <div class="layer-card" data-layer="lst" data-category="temp">
-                    <div class="layer-thumb lst-thumb"></div>
-                    <span class="layer-name">LST</span>
-                    <span class="layer-desc">Land Surface Temp</span>
-                </div>
-                <!-- Risk Map -->
-                <div class="layer-card" data-layer="risk" data-category="temp">
-                    <div class="layer-thumb risk-thumb"></div>
-                    <span class="layer-name">Risk Map</span>
-                    <span class="layer-desc">Thermal Anomaly</span>
-                </div>
-                <!-- True Color -->
-                <div class="layer-card" data-layer="truecolor" data-category="all">
-                    <div class="layer-thumb truecolor-thumb"></div>
-                    <span class="layer-name">True Color</span>
-                    <span class="layer-desc">High-Res Satellite</span>
+                <div class="layer-card" data-layer="VCI" data-range="0% — 100%">
+                    <div class="layer-thumb vci-thumb"></div>
+                    <span class="layer-name">VCI</span>
+                    <span class="layer-desc">Drought Index</span>
                 </div>
             </div>
         </div>
 
-        <!-- Claims Panel Content (hidden by default) -->
+        <!-- TAB 3: DYNAMIC CREDIT SCORE & TRANCHES -->
+        <div class="panel-content hidden" id="panel-credit">
+            <div class="agri-form-card" style="border-color: rgba(16,185,129,0.35);">
+                <h4>Farming Stage &amp; Potential Funding Ladder</h4>
+                <div id="m-stage-lbl" style="font-size:12px; font-weight:700; color:#34d399; margin-bottom:8px;">Stage: Select a parcel</div>
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; font-size:10.5px; text-align:center;">
+                    <div id="ladder-t1" style="padding:7px 4px; border-radius:6px; background:#070f1c; border:1px solid rgba(148,163,184,0.2);">
+                        <div style="color:#94a3b8;">Stage 1 (Starter)</div>
+                        <strong id="ladder-t1-amt" style="color:#f8fafc;">$110/ha</strong>
+                    </div>
+                    <div id="ladder-t2" style="padding:7px 4px; border-radius:6px; background:#070f1c; border:1px solid rgba(148,163,184,0.2);">
+                        <div style="color:#94a3b8;">Stage 2 (Score 58+)</div>
+                        <strong id="ladder-t2-amt" style="color:#38bdf8;">$260/ha</strong>
+                    </div>
+                    <div id="ladder-t3" style="padding:7px 4px; border-radius:6px; background:#070f1c; border:1px solid rgba(148,163,184,0.2);">
+                        <div style="color:#94a3b8;">Stage 3 (Score 78+)</div>
+                        <strong id="ladder-t3-amt" style="color:#10b981;">$450/ha</strong>
+                    </div>
+                </div>
+                <div id="m-potential-lbl" style="font-size:11px; color:#cbd5e1; margin-top:8px;">Potential Max Funding: --</div>
+            </div>
+            <div class="analytics-cards" style="margin-bottom: 12px;">
+                <div class="analytics-card"><span class="analytics-label">Credit Score</span><span class="analytics-value" id="m-score">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Predicted Yield</span><span class="analytics-value" id="m-yield">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Unlocked Tranche</span><span class="analytics-value" id="m-tranche">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Credit Limit</span><span class="analytics-value" id="m-limit">--</span></div>
+            </div>
+            <div class="agri-form-card">
+                <h4>Progressive EcoCash Tranche Disbursement</h4>
+                <div id="m-disbursed-lbl" style="font-size:11.5px; color:#34d399; margin-bottom:8px;">Disbursed: $0.00</div>
+                <button type="button" id="btn-open-disburse-modal" class="agri-btn sky" style="margin-top:0;">Open EcoCash Payment Portal</button>
+            </div>
+            <div class="agri-form-card">
+                <h4>Biophysical Trend (NDVI &amp; VCI)</h4>
+                <svg id="parcel-trend-svg" viewBox="0 0 320 90" style="width:100%;height:90px;background:#050b14;border-radius:6px;border:1px solid rgba(148,163,184,0.16);"></svg>
+            </div>
+            <div class="agri-form-card">
+                <h4>Ingest Satellite Telemetry &amp; Score Parcel</h4>
+                <div id="selected-parcel-lbl" style="font-size:11.5px; color:#38bdf8; margin-bottom:8px;">Select a parcel in Fields first.</div>
+                <form id="telemetry-form">
+                    <div class="agri-field"><label>NDVI (-1 to 1)</label><input id="t-ndvi" type="number" step="0.01" required placeholder="e.g. 0.68" /></div>
+                    <div class="agri-field"><label>NDRE (-1 to 1)</label><input id="t-ndre" type="number" step="0.01" required placeholder="e.g. 0.44" /></div>
+                    <div class="agri-field"><label>NDWI (-1 to 1)</label><input id="t-ndwi" type="number" step="0.01" required placeholder="e.g. 0.12" /></div>
+                    <div class="agri-field"><label>VCI (0 to 100)</label><input id="t-vci" type="number" step="0.1" required placeholder="e.g. 72.0" /></div>
+                    <button type="submit" class="agri-btn">Compute Score &amp; Check Drought Trigger</button>
+                </form>
+            </div>
+            <div class="agri-form-card">
+                <h4>ArcGIS Standard Report &amp; Email Share</h4>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <button type="button" id="btn-download-arcgis-pdf" class="agri-btn sky">Download PDF Map</button>
+                    <button type="button" id="btn-share-email-report" class="agri-btn">Share via Email</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- TAB 4: DJI MAVIC 3 DRONE CALIBRATION -->
+        <div class="panel-content hidden" id="panel-drone">
+            <div class="agri-form-card">
+                <h4>DJI Mavic 3 EXIF &amp; Canopy Analyzer</h4>
+                <form id="drone-form">
+                    <div class="agri-field"><label>Select DJI M3 Image (.jpg / .png)</label><input id="d-file" type="file" accept="image/*" required /></div>
+                    <button type="submit" class="agri-btn sky">Extract EXIF GPS &amp; VARI / ExG</button>
+                </form>
+            </div>
+            <div id="drone-result" class="agri-log">Select a parcel and upload a DJI M3 image to inspect canopy cover and verify GPS containment in PostGIS.</div>
+        </div>
+
+        <!-- TAB 5: CAIMEX OPEN-WEIGHT AI EXPLAINER -->
+        <div class="panel-content hidden" id="panel-caimex">
+            <div class="agri-form-card">
+                <h4>CAIMEX Credit &amp; Risk Prompt Audit</h4>
+                <div id="caimex-parcel-lbl" style="font-size:11.5px; color:#38bdf8; margin-bottom:8px;">Click any farm boundary on the map to target a parcel, or ask a general question.</div>
+                <form id="caimex-form">
+                    <div class="agri-field"><label>Question for CAIMEX</label><textarea id="c-q" rows="3" required placeholder="Explain the current agronomic credit score, unlocked tranche, and parametric drought exposure..."></textarea></div>
+                    <button type="submit" class="agri-btn">Run CAIMEX Prompt</button>
+                </form>
+            </div>
+            <div id="caimex-out" class="agri-log">CAIMEX explanations and responsible AI audit logs will appear here.</div>
+        </div>
+
+        <!-- TAB 6: PARAMETRIC PAYOUTS -->
         <div class="panel-content hidden" id="panel-claims">
-            <div class="claims-summary">
-                <div class="claim-stat">
-                    <span class="claim-stat-value">12</span>
-                    <span class="claim-stat-label">Total Policies</span>
-                </div>
-                <div class="claim-stat">
-                    <span class="claim-stat-value triggered">3</span>
-                    <span class="claim-stat-label">Payouts Triggered</span>
-                </div>
-                <div class="claim-stat">
-                    <span class="claim-stat-value warning">2</span>
-                    <span class="claim-stat-label">Near Threshold</span>
-                </div>
-            </div>
-            <div class="claims-timeline">
-                <h3>Recent Trigger Events</h3>
-                <div class="timeline-item triggered">
-                    <div class="timeline-dot"></div>
-                    <div class="timeline-content">
-                        <span class="timeline-date">12 Apr 2026</span>
-                        <p>Hwange Cotton Field — Drought trigger activated. NDVI dropped below 0.15 for 21 consecutive days. Payout of <strong>$142.50</strong> initiated via ZB Smile Cash.</p>
-                    </div>
-                </div>
-                <div class="timeline-item warning">
-                    <div class="timeline-dot"></div>
-                    <div class="timeline-content">
-                        <span class="timeline-date">10 Apr 2026</span>
-                        <p>Lupane Maize Plot A — NDVI approaching trigger threshold (0.21 → threshold: 0.18). Monitoring intensified.</p>
-                    </div>
-                </div>
-                <div class="timeline-item info">
-                    <div class="timeline-dot"></div>
-                    <div class="timeline-content">
-                        <span class="timeline-date">1 Apr 2026</span>
-                        <p>New policy issued for Tsholotsho Groundnut field. Premium: $8.00/season collected via EcoCash.</p>
-                    </div>
-                </div>
+            <div class="agri-form-card">
+                <h4>EcoCash Parametric Payout Ledger</h4>
+                <div id="payouts-list" class="agri-log">No parametric payouts recorded in PostGIS yet.</div>
             </div>
         </div>
 
-        <!-- Weather Panel Content (hidden by default) -->
+        <!-- TAB 7: LIVE WEATHER (OPEN-METEO) -->
         <div class="panel-content hidden" id="panel-weather">
-            <h3 class="weather-title">Climate Conditions</h3>
+            <h3 class="weather-title">Live Farm Weather (Open-Meteo)</h3>
             <div class="weather-current">
-                <div class="weather-icon-large" id="w-icon">📡</div>
                 <div class="weather-temp">
                     <span class="temp-value" id="w-temp">--</span>
                     <span class="temp-unit">C</span>
                 </div>
-                <span class="weather-desc" id="w-desc">Fetching Live Data...</span>
-                <span class="weather-location" id="w-loc">Chinhoyi Region (Open-Meteo API)</span>
+                <span class="weather-desc" id="w-desc">Waiting for coordinates...</span>
+                <span class="weather-location" id="w-loc">Select a parcel or pan map</span>
             </div>
             <div class="weather-grid">
-                <div class="weather-stat">
-                    <i data-lucide="droplets" style="width:16px;height:16px;color:#60a5fa"></i>
-                    <span class="stat-label">Precipitation</span>
-                    <span class="stat-value" id="w-precip">-- mm</span>
-                    <span class="stat-normal">Current</span>
-                </div>
-                <div class="weather-stat">
-                    <i data-lucide="wind" style="width:16px;height:16px;color:#f87171"></i>
-                    <span class="stat-label">Wind Speed</span>
-                    <span class="stat-value" id="w-wind">-- km/h</span>
-                    <span class="stat-normal">Current</span>
-                </div>
-                <div class="weather-stat">
-                    <i data-lucide="activity" style="width:16px;height:16px;color:#a78bfa"></i>
-                    <span class="stat-label">Soil Moisture</span>
-                    <span class="stat-value" id="w-soil">-- m³/m³</span>
-                    <span class="stat-normal">Top 1cm</span>
-                </div>
-                <div class="weather-stat">
-                    <i data-lucide="sun" style="width:16px;height:16px;color:#fbbf24"></i>
-                    <span class="stat-label">Evapotranspiration</span>
-                    <span class="stat-value" id="w-et0">-- mm/d</span>
-                    <span class="stat-normal">FAO Ref</span>
-                </div>
-            </div>
-            <div class="drought-index">
-                <h4>Drought Severity Index (SPI)</h4>
-                <div class="spi-bar">
-                    <div class="spi-marker" style="left: 18%"></div>
-                    <div class="spi-gradient"></div>
-                </div>
-                <div class="spi-labels">
-                    <span>Extreme</span>
-                    <span>Severe</span>
-                    <span>Moderate</span>
-                    <span>Normal</span>
-                    <span>Wet</span>
-                </div>
-                <p class="spi-reading">Current SPI: <strong>-1.72</strong> (Severe Drought)</p>
+                <div class="weather-stat"><span class="stat-label">Precipitation</span><span class="stat-value" id="w-precip">-- mm</span></div>
+                <div class="weather-stat"><span class="stat-label">Wind Speed</span><span class="stat-value" id="w-wind">-- km/h</span></div>
+                <div class="weather-stat"><span class="stat-label">Soil Moisture</span><span class="stat-value" id="w-soil">-- m³/m³</span></div>
+                <div class="weather-stat"><span class="stat-label">ET0</span><span class="stat-value" id="w-et0">-- mm/d</span></div>
             </div>
         </div>
 
-        <!-- Analytics Panel Content (hidden by default) -->
+        <!-- TAB 8: LIVE PORTFOLIO ANALYTICS -->
         <div class="panel-content hidden" id="panel-analytics">
-            <h3>Portfolio Analytics</h3>
+            <h3 style="margin-bottom:10px;">Live PostGIS Portfolio Metrics</h3>
             <div class="analytics-cards">
-                <div class="analytics-card">
-                    <span class="analytics-label">Total Premium Collected</span>
-                    <span class="analytics-value">$1,240</span>
-                    <span class="analytics-trend up">↑ 23% vs last season</span>
-                </div>
-                <div class="analytics-card">
-                    <span class="analytics-label">Total Payouts</span>
-                    <span class="analytics-value">$427</span>
-                    <span class="analytics-trend neutral">3 events triggered</span>
-                </div>
-                <div class="analytics-card">
-                    <span class="analytics-label">Loss Ratio</span>
-                    <span class="analytics-value">34.4%</span>
-                    <span class="analytics-trend up">Within target (<60%)</span>
-                </div>
-                <div class="analytics-card">
-                    <span class="analytics-label">Insured Area</span>
-                    <span class="analytics-value">847 ha</span>
-                    <span class="analytics-trend up">↑ 156 ha new this season</span>
-                </div>
-            </div>
-            <div class="ndvi-timeline-chart">
-                <h4>NDVI Trend (Portfolio Average)</h4>
-                <div class="mini-chart" id="ndvi-chart">
-                    <svg viewBox="0 0 300 100" preserveAspectRatio="none">
-                        <defs>
-                            <linearGradient id="ndviGrad" x1="0" y1="0" x2="0" y2="1">
-                                <stop offset="0%" stop-color="#10b981" stop-opacity="0.3"/>
-                                <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
-                            </linearGradient>
-                        </defs>
-                        <path d="M0,30 Q30,25 60,28 T120,35 T180,50 T240,65 T300,72" fill="none" stroke="#10b981" stroke-width="2"/>
-                        <path d="M0,30 Q30,25 60,28 T120,35 T180,50 T240,65 T300,72 L300,100 L0,100 Z" fill="url(#ndviGrad)"/>
-                        <!-- Trigger threshold line -->
-                        <line x1="0" y1="75" x2="300" y2="75" stroke="#ef4444" stroke-width="1" stroke-dasharray="4,4" opacity="0.6"/>
-                        <text x="250" y="72" font-size="8" fill="#ef4444" font-family="Inter">Trigger</text>
-                    </svg>
-                    <div class="chart-labels">
-                        <span>Oct</span><span>Nov</span><span>Dec</span><span>Jan</span><span>Feb</span><span>Mar</span><span>Apr</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Notifications Panel Content (hidden by default) -->
-        <div class="panel-content hidden" id="panel-notifications">
-            <h3>Notifications</h3>
-            <div class="notif-list">
-                <div class="notif-item urgent">
-                    <div class="notif-icon">🔴</div>
-                    <div class="notif-body">
-                        <strong>PAYOUT TRIGGERED</strong>
-                        <p>Hwange Cotton — $142.50 sent to farmer wallet via ZB API</p>
-                        <span class="notif-time">2 hours ago</span>
-                    </div>
-                </div>
-                <div class="notif-item warning">
-                    <div class="notif-icon">⚠️</div>
-                    <div class="notif-body">
-                        <strong>Threshold Warning</strong>
-                        <p>Lupane Maize Plot A approaching NDVI trigger (0.21)</p>
-                        <span class="notif-time">6 hours ago</span>
-                    </div>
-                </div>
-                <div class="notif-item info">
-                    <div class="notif-icon">🛰️</div>
-                    <div class="notif-body">
-                        <strong>New Imagery Available</strong>
-                        <p>Sentinel-2 pass over Binga District — 4 fields updated</p>
-                        <span class="notif-time">1 day ago</span>
-                    </div>
-                </div>
+                <div class="analytics-card"><span class="analytics-label">Registered Farmers</span><span class="analytics-value" id="a-farmers">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Verified Parcels</span><span class="analytics-value" id="a-parcels">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Verified Hectares</span><span class="analytics-value" id="a-ha">--</span></div>
+                <div class="analytics-card"><span class="analytics-label">Settled Payouts</span><span class="analytics-value" id="a-payouts">--</span></div>
             </div>
         </div>
     </aside>
 
-    <!-- ===== BOTTOM INDICES BAR ===== -->
-    <div class="indices-bottom-bar" id="indices-bottom-bar">
-        <div class="indices-bar-header">
-            <span class="indices-bar-title">
-                <i data-lucide="activity" style="width:14px;height:14px"></i>
-                Regional Drought Indices — Matabeleland North
-            </span>
-            <span class="indices-bar-subtitle"><span id="season-label">Live satellite-derived metrics</span></span>
-            <button id="layers-toggle" style="background:transparent; border:1px solid rgba(255,255,255,0.2); color:#8b99ab; padding:4px 10px; border-radius:4px; font-size:10px; cursor:pointer; margin-left:auto;">
-                <span>Hide</span>
-            </button>
+    <!-- ===== BOTTOM DOCKED INDEX STRIP ===== -->
+    <div id="bottom-index-strip" class="bottom-index-strip">
+        <div class="index-strip-header">
+            <span class="strip-title">PARCEL BIOPHYSICAL &amp; CREDIT TELEMETRY</span>
+            <span class="strip-badge" id="strip-status">LIVE POSTGIS</span>
         </div>
-        <div class="indices-scroll-container" id="indices-scroll">
-            <div class="index-metric-card" id="idx-ndvi">
-                <div class="idx-icon" style="background: rgba(16,185,129,0.15); color: #10b981;"><i data-lucide="sprout" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">NDVI</span>
-                    <span class="idx-value" id="idx-ndvi-val">--</span>
+        <div class="index-strip-cards">
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">NDVI</span><span class="idx-value" id="idx-ndvi-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">NDRE</span><span class="idx-value" id="idx-ndre-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">NDWI</span><span class="idx-value" id="idx-ndwi-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">VCI</span><span class="idx-value" id="idx-vci-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">Score</span><span class="idx-value" id="idx-score-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">Yield</span><span class="idx-value" id="idx-yield-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">Tranche</span><span class="idx-value" id="idx-tranche-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">Temp</span><span class="idx-value" id="idx-temp-val">--</span></div></div>
+            <div class="index-metric-card"><div class="idx-info"><span class="idx-label">Precip</span><span class="idx-value" id="idx-precip-val">--</span></div></div>
+        </div>
+    </div>
+
+    <!-- ===== ECOCASH DISBURSEMENT POPUP MODAL ===== -->
+    <div id="ecocash-modal-overlay" class="ecocash-modal-overlay hidden">
+        <div class="ecocash-modal-card" role="dialog" aria-modal="true" aria-labelledby="ecocash-modal-title">
+            <button type="button" id="btn-close-disburse-modal" class="ecocash-modal-close" title="Return to Dashboard">&times;</button>
+
+            <div class="ecocash-modal-left">
+                <div class="login-logo" style="width:46px;height:46px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);border-radius:12px;display:flex;align-items:center;justify-content:center;margin-bottom:14px;">
+                    <i data-lucide="wallet" style="width:24px;height:24px;color:#38bdf8;"></i>
                 </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:52%; background: linear-gradient(90deg, #ef4444, #f59e0b, #10b981);"></div>
+                <h2 id="ecocash-modal-title" style="font-size:22px;font-weight:700;color:#ffffff;margin:0 0 4px 0;">EcoCash Tranche Disbursement</h2>
+                <p style="font-size:12.5px;color:#94a3b8;margin:0 0 14px 0;">Instant Progressive Input Financing via AgriShield Credit</p>
+
+                <div class="ecocash-modal-badge">
+                    <i data-lucide="shield-check" style="width:14px;height:14px;color:#10b981;"></i>
+                    Agronomic Credit &amp; VCI Parametric Guarded Settlement
+                </div>
+
+                <div id="modal-recipient-info" style="font-size:12px;color:#cbd5e1;background:rgba(7,15,28,0.65);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:10px 12px;margin-bottom:14px;line-height:1.5;">
+                    Select a registered farm parcel to disburse funds.
+                </div>
+
+                <form id="disburse-form">
+                    <div class="ecocash-preset-row">
+                        <button type="button" class="ecocash-preset-btn" data-pct="0.25">25% Tranche</button>
+                        <button type="button" class="ecocash-preset-btn" data-pct="0.5">50% Tranche</button>
+                        <button type="button" class="ecocash-preset-btn" data-pct="1">100% Max</button>
+                    </div>
+                    <div class="agri-field">
+                        <label for="d-amount">Disbursement Amount (USD)</label>
+                        <input id="d-amount" type="number" step="0.01" min="1" required placeholder="Enter USD amount to send via EcoCash" />
+                    </div>
+                    <button type="submit" class="agri-btn" style="margin-top:6px;">Confirm &amp; Disburse via EcoCash</button>
+                    <button type="button" id="btn-cancel-disburse-modal" class="agri-btn sky" style="margin-top:8px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);color:#7dd3fc;">Return to Dashboard</button>
+                </form>
+
+                <div id="disburse-receipt" class="ecocash-receipt hidden"></div>
+            </div>
+
+            <div class="ecocash-modal-right">
+                <div>
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;color:#38bdf8;text-transform:uppercase;margin-bottom:10px;">Progressive Tranche Ledger</div>
+                    <div id="modal-parcel-name" style="font-size:16px;font-weight:700;color:#f8fafc;margin-bottom:4px;">--</div>
+                    <div id="modal-stage-name" style="font-size:12px;color:#34d399;margin-bottom:4px;">Stage: --</div>
+                    <div id="modal-score-tranche" style="font-size:12px;color:#cbd5e1;">Score: -- | Tranche: --</div>
+                </div>
+
+                <div class="ecocash-summary-grid">
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="modal-limit-val">--</span>
+                        <span class="ecocash-mini-lbl">Unlocked Limit</span>
+                    </div>
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="modal-disbursed-val">--</span>
+                        <span class="ecocash-mini-lbl">Disbursed</span>
+                    </div>
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="modal-avail-val" style="color:#34d399;">--</span>
+                        <span class="ecocash-mini-lbl">Available</span>
+                    </div>
+                </div>
+
+                <div id="modal-stage3-upside" style="font-size:11.5px;color:#cbd5e1;background:rgba(15,25,35,0.85);border:1px solid rgba(148,163,184,0.16);border-radius:10px;padding:10px 12px;line-height:1.45;">
+                    Stage 3 Peak Potential ($450/ha): --
+                </div>
+
+                <div style="font-size:11px;color:#94a3b8;line-height:1.45;">
+                    Parametric Protection Active: If Sentinel-2 VCI drops below 35, EcoCash drought indemnity triggers automatically to protect both farmer and credit facility.
                 </div>
             </div>
-            <div class="index-metric-card" id="idx-vci">
-                <div class="idx-icon" style="background: rgba(245,158,11,0.15); color: #f59e0b;"><i data-lucide="bar-chart-2" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">VCI</span>
-                    <span class="idx-value" id="idx-vci-val">--</span>
+        </div>
+    </div>
+
+    <!-- ===== CAIMEX INTERACTIVE RESULTS POPUP MODAL ===== -->
+    <div id="caimex-modal-overlay" class="ecocash-modal-overlay hidden">
+        <div class="ecocash-modal-card" role="dialog" aria-modal="true" aria-labelledby="caimex-modal-title" style="max-width:900px;">
+            <button type="button" id="btn-close-caimex-modal" class="ecocash-modal-close" title="Return to Dashboard">&times;</button>
+
+            <div class="ecocash-modal-left" style="flex:1.45;">
+                <h2 id="caimex-modal-title" style="font-size:21px;font-weight:700;color:#ffffff;margin:0 0 4px 0;">CAIMEX Open-Weight AI Diagnostic</h2>
+                <p style="font-size:12px;color:#94a3b8;margin:0 0 12px 0;">Live Agronomic Credit, Yield &amp; Parametric Drought Reasoning</p>
+
+                <div id="caimex-live-badge" class="ecocash-modal-badge">
+                    Checking live CAIMEX API status...
                 </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:38%; background: linear-gradient(90deg, #ef4444, #f59e0b, #10b981);"></div>
+
+                <div id="caimex-modal-thread" class="caimex-modal-thread"></div>
+
+                <div class="caimex-chip-row">
+                    <button type="button" class="caimex-chip-btn" data-prompt="Explain what is driving the current agronomic credit score and yield prediction.">Yield &amp; Credit Drivers</button>
+                    <button type="button" class="caimex-chip-btn" data-prompt="What does this farmer need to unlock Stage 2 ($260/ha) and Stage 3 ($450/ha) EcoCash tranches?">Stage 2/3 Tranche Plan</button>
+                    <button type="button" class="caimex-chip-btn" data-prompt="Assess parametric drought risk and whether VCI &lt; 35 payout protection is close to triggering.">Drought VCI Risk</button>
+                    <button type="button" class="caimex-chip-btn" data-prompt="Give 3 concise field agronomy actions for this crop stage.">Agronomy Actions</button>
                 </div>
+
+                <form id="caimex-modal-form" style="display:flex; gap:8px; align-items:center;">
+                    <input id="caimex-modal-input" type="text" required placeholder="Ask CAIMEX a follow-up question about this parcel..." style="flex:1;padding:9px 11px;border-radius:8px;background:#070f1c;border:1px solid rgba(148,163,184,0.28);color:#f1f5f9;font-size:12.5px;" />
+                    <button type="submit" class="agri-btn" style="width:auto;margin-top:0;padding:9px 14px;">Ask CAIMEX</button>
+                </form>
             </div>
-            <div class="index-metric-card" id="idx-tci">
-                <div class="idx-icon" style="background: rgba(239,68,68,0.15); color: #ef4444;"><i data-lucide="thermometer" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">TCI</span>
-                    <span class="idx-value" id="idx-tci-val">--</span>
+
+            <div class="ecocash-modal-right" style="flex:0.95;">
+                <div>
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;color:#38bdf8;text-transform:uppercase;margin-bottom:8px;">Verified Context Sent to CAIMEX</div>
+                    <div id="caimex-ctx-parcel" style="font-size:15px;font-weight:700;color:#f8fafc;margin-bottom:4px;">--</div>
+                    <div id="caimex-ctx-meta" style="font-size:12px;color:#cbd5e1;line-height:1.5;">--</div>
                 </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:45%; background: linear-gradient(90deg, #3b82f6, #f59e0b, #ef4444);"></div>
+                <div class="ecocash-summary-grid">
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="caimex-ctx-score">--</span>
+                        <span class="ecocash-mini-lbl">Score</span>
+                    </div>
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="caimex-ctx-tranche">--</span>
+                        <span class="ecocash-mini-lbl">Tranche</span>
+                    </div>
+                    <div class="ecocash-mini-stat">
+                        <span class="ecocash-mini-val" id="caimex-ctx-vci">--</span>
+                        <span class="ecocash-mini-lbl">VCI</span>
+                    </div>
                 </div>
-            </div>
-            <div class="index-metric-card highlight" id="idx-vhi">
-                <div class="idx-icon" style="background: rgba(139,92,246,0.15); color: #8b5cf6;"><i data-lucide="shield" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">VHI</span>
-                    <span class="idx-value" id="idx-vhi-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:42%; background: linear-gradient(90deg, #ef4444, #f59e0b, #10b981);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-spi1">
-                <div class="idx-icon" style="background: rgba(59,130,246,0.15); color: #3b82f6;"><i data-lucide="droplet" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">SPI-1</span>
-                    <span class="idx-value" id="idx-spi1-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:36%; background: linear-gradient(90deg, #b91c1c, #fbbf24, #2563eb);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-spi3">
-                <div class="idx-icon" style="background: rgba(59,130,246,0.15); color: #60a5fa;"><i data-lucide="waves" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">SPI-3</span>
-                    <span class="idx-value" id="idx-spi3-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:28%; background: linear-gradient(90deg, #b91c1c, #fbbf24, #2563eb);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-smi">
-                <div class="idx-icon" style="background: rgba(146,64,14,0.15); color: #d97706;"><i data-lucide="compass" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">SMI</span>
-                    <span class="idx-value" id="idx-smi-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:30%; background: linear-gradient(90deg, #92400e, #fbbf24, #2563eb);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-lst">
-                <div class="idx-icon" style="background: rgba(239,68,68,0.15); color: #f87171;"><i data-lucide="flame" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">LST</span>
-                    <span class="idx-value" id="idx-lst-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:70%; background: linear-gradient(90deg, #3b82f6, #fbbf24, #ef4444);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-et">
-                <div class="idx-icon" style="background: rgba(14,165,233,0.15); color: #0ea5e9;"><i data-lucide="cloud" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">ET</span>
-                    <span class="idx-value" id="idx-et-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:40%; background: linear-gradient(90deg, #ffffcc, #41b6c4, #0c2c84);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-rh">
-                <div class="idx-icon" style="background: rgba(20,184,166,0.15); color: #14b8a6;"><i data-lucide="wind" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">RH</span>
-                    <span class="idx-value" id="idx-rh-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:42%; background: linear-gradient(90deg, #f6eff7, #67a9cf, #016c59);"></div>
-                </div>
-            </div>
-            <div class="index-metric-card" id="idx-precip">
-                <div class="idx-icon" style="background: rgba(59,130,246,0.15); color: #3b82f6;"><i data-lucide="cloud-rain" style="width:14px;height:14px"></i></div>
-                <div class="idx-info">
-                    <span class="idx-label">Precip</span>
-                    <span class="idx-value" id="idx-precip-val">--</span>
-                </div>
-                <div class="idx-bar">
-                    <div class="idx-bar-fill" style="width:18%; background: linear-gradient(90deg, #f7fbff, #6baed6, #084594);"></div>
+                <div style="display:flex; flex-direction:column; gap:8px;">
+                    <button type="button" id="btn-caimex-copy" class="agri-btn sky" style="margin-top:0;">Copy CAIMEX Audit</button>
+                    <button type="button" id="btn-caimex-pdf" class="agri-btn" style="margin-top:0;">Download ArcGIS PDF with Audit</button>
+                    <button type="button" id="btn-cancel-caimex-modal" class="agri-btn sky" style="margin-top:0;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.3);color:#cbd5e1;">Close</button>
                 </div>
             </div>
         </div>
@@ -611,9 +676,17 @@
     <!-- Leaflet JS -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.draw/1.0.4/leaflet.draw.js"></script>
-
-    <script src="app.js?v=20261101_mtn"></script>
-    <!-- Unified MTN-SPEC Sovereign Access Control & Flagship SSO -->
-    <script src="../mtnspec-auth.js?v=20261129_v2" data-flagship="agrishield"></script>
+    <script src="data/zimbabwe_national_boundary.js"></script>
+    <script src="data/zimbabwe_provinces.js"></script>
+    <script src="data/zimbabwe_districts.js"></script>
+    <script src="data/zimbabwe_wards.js"></script>
+    <script src="data/land_parcels_master.js"></script>
+    <script src="data/zimbabwe_farms_national.js"></script>
+    <script src="arcgis-report.js?v=20261204"></script>
+    <script src="app.js?v=20261204_v6"></script>
+    <script>
+        if (window.lucide) lucide.createIcons();
+    </script>
 </body>
+
 </html>
