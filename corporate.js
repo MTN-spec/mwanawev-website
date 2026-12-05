@@ -181,7 +181,7 @@ function initHeroShowcasePane() {
             tabIcon: 'fas fa-seedling',
             sector: 'Deep-Learning Crop Credit, EcoCash Tranches & Parametric AI',
             domainText: 'agrishield.co.zw • mtnspec.co.zw/agrishield',
-            launchHref: 'agrishield/index.html',
+            launchHref: 'agrishield/',
             external: false,
             detailsHref: '#platform-agrishield',
             title: 'AgriShield — Deep-Learning Crop Credit & Parametric Insurance',
