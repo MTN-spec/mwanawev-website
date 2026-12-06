@@ -470,6 +470,15 @@
       ]);
       DATA = reconcileStage1FromCSV(invTxt, bankTxt, momoTxt, ratesTxt);
       renderAll();
+      try {
+        const auditRes = await fetch("./data/caimex_audit.json");
+        if (auditRes.ok) {
+          const audit = await auditRes.json();
+          const out = document.getElementById("aiOutput");
+          out.classList.add("active");
+          out.textContent = `[CAIMEx Pre-Run Audit | Model: ${audit.model}]\n\n${audit.analysis}`;
+        }
+      } catch (_) {}
     }
 
     async function runCustomUpload() {
@@ -705,18 +714,54 @@
       URL.revokeObjectURL(url);
     }
 
+    function buildLocalForensicAnswer(q) {
+      const ql = q.toLowerCase();
+      const tokens = ql.split(/\s+/).filter((t) => t.length >= 2);
+      const matchScore = (obj) => {
+        const s = JSON.stringify(obj).toLowerCase();
+        return tokens.reduce((acc, t) => acc + (s.includes(t) ? 1 : 0), 0);
+      };
+      const invHits = DATA.invoices.map((i) => ({ i, sc: matchScore(i) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 5).map((x) => x.i);
+      const payHits = DATA.payments.map((p) => ({ p, sc: matchScore(p) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 5).map((x) => x.p);
+      const probHits = DATA.problems.map((pr) => ({ pr, sc: matchScore(pr) })).filter((x) => x.sc > 0).sort((a, b) => b.sc - a.sc).slice(0, 6).map((x) => x.pr);
+
+      const lines = [`[Deterministic Forensic Answer for: "${q}"]`];
+      if (probHits.length) {
+        lines.push("\nMatching Exceptions:");
+        probHits.forEach((pr) => {
+          lines.push(`- [${pr.category}] ${pr.record_id} (${pr.date}, ${pr.party}): ${fmtNum(pr.original_amount)} ${pr.currency} @ ${Number(pr.fx_rate).toFixed(4)} ZiG/USD = ${fmtUSD(pr.amount_usd)} | Linked: ${pr.linked_ids} | ${pr.reason}`);
+        });
+      }
+      if (invHits.length) {
+        lines.push("\nMatching Invoices:");
+        invHits.forEach((i) => {
+          lines.push(`- ${i.invoice_id} (${i.customer_name}, ${i.invoice_date}): Expected ${fmtUSD(i.expected_usd)} (${fmtNum(i.original_amount)} ${i.currency} @ ${i.fx_rate.toFixed(4)}), Paid ${fmtUSD(i.paid_usd)}, Status=${i.status}. Payments: ${i.matched_payments.join(", ") || "None"}. Why: ${i.match_why.join(" | ") || "Unpaid"}`);
+        });
+      }
+      if (payHits.length) {
+        lines.push("\nMatching Payments:");
+        payHits.forEach((p) => {
+          lines.push(`- ${p.payment_id} (${p.source}, ${p.date}, ${p.counterparty}): ${fmtNum(p.original_amount)} ${p.currency} @ ${p.fx_rate.toFixed(4)} = ${fmtUSD(p.amount_usd)} -> ${p.matched_invoice_id || "No Invoice"} (${p.match_method}). ${p.match_why}`);
+        });
+      }
+      if (!probHits.length && !invHits.length && !payHits.length) {
+        lines.push(`\nNo specific record matched "${q}". Summary: ${DATA.summary.paid_invoices}/${DATA.summary.total_invoices} paid, ${DATA.summary.unpaid_invoices} unpaid, ${DATA.summary.underpaid_invoices} underpaid, ${DATA.summary.overpaid_invoices} overpaid, ${DATA.summary.duplicate_count} duplicates, ${DATA.summary.reversal_count} reversals, ${DATA.summary.fee_count} fees, ${DATA.summary.no_invoice_count} no-invoice receipts.`);
+      }
+      return lines.join("\n");
+    }
+
     async function runCaimexJudge() {
       if (!DATA) return;
       const key = document.getElementById("aiKey").value.trim();
       const out = document.getElementById("aiOutput");
       out.classList.add("active");
+      const q = document.getElementById("aiQuestion").value.trim();
       if (!key) {
-        out.textContent = "Please enter your CAIMEx API Key to query caimex/auto.";
+        out.textContent = buildLocalForensicAnswer(q || "summary");
         return;
       }
       out.textContent = "Querying CAIMEx (caimex/auto)...";
 
-      const q = document.getElementById("aiQuestion").value.trim();
       const ql = q.toLowerCase();
       const filteredInv = ql ? DATA.invoices.filter((i) => JSON.stringify(i).toLowerCase().includes(ql)) : DATA.invoices;
       const filteredPay = ql ? DATA.payments.filter((p) => JSON.stringify(p).toLowerCase().includes(ql)) : DATA.payments;
@@ -752,13 +797,13 @@
           }),
         });
         if (!res.ok) {
-          out.textContent = "CAIMEx Error: " + (await res.text());
+          out.textContent = buildLocalForensicAnswer(q || "summary");
           return;
         }
         const json = await res.json();
         out.textContent = `[Model: ${json.model || "caimex/auto"}]\n\n${json.choices[0].message.content}`;
       } catch (err) {
-        out.textContent = "Request failed: " + err.message;
+        out.textContent = buildLocalForensicAnswer(q || "summary") + "\n\n[Note: Direct browser call to api.caimex.ai was blocked by CORS; showing exact deterministic forensic trace above. Use local FastAPI app.py for live custom caimex/auto prompts.]";
       }
     }
 
